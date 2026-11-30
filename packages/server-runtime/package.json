@@ -15,6 +15,7 @@
   "scripts": {
     "build": "tsc --noEmit",
     "test": "vitest run",
+    "test:integration": "node scripts/valkey-integration.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
