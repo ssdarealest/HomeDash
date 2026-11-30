@@ -33,6 +33,8 @@ export interface AppOptions {
   jwtSecret?: string;
   magicLinkSecret?: string;
   rpId?: string;
+  corsOrigins?: string[];
+  isReady?: () => boolean;
   syncService?: SyncService;
   pubsub?: SyncPubSub;
   dailyOpsService?: DailyOpsService;
@@ -46,7 +48,10 @@ export interface AppOptions {
 
 export function createApp(opts?: AppOptions) {
   const app = new Hono();
-  const jwtSecret = opts?.jwtSecret || process.env.JWT_SECRET || 'thang_developer_rat_dep_trai!';
+  const jwtSecret = opts?.jwtSecret || process.env.JWT_SECRET;
+  if (!jwtSecret) {
+    throw new Error('JWT_SECRET must be provided when constructing the server app.');
+  }
   const pubsub = opts?.pubsub || new SyncPubSub();
   const healthService = opts?.healthService || new HealthService();
   const financeService = opts?.financeService || new FinanceService();
@@ -87,7 +92,9 @@ export function createApp(opts?: AppOptions) {
     });
 
   // Enable CORS
-  app.use('*', cors());
+  app.use('*', cors({
+    origin: opts?.corsOrigins?.length ? opts.corsOrigins : '*',
+  }));
 
   // Block caregivers from financial ledgers and zero-knowledge vault globally
   app.use('*', blockCaregiverFromSensitiveModules(jwtSecret));
@@ -98,6 +105,20 @@ export function createApp(opts?: AppOptions) {
       status: 'ok',
       service: 'homedash-api',
       timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/ready', (c) => {
+    if (!(opts?.isReady?.() ?? true)) {
+      return c.json({
+        status: 'not_ready',
+        service: 'homedash-api',
+      }, 503);
+    }
+
+    return c.json({
+      status: 'ready',
+      service: 'homedash-api',
     });
   });
 

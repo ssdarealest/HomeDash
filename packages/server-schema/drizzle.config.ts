@@ -5,7 +5,7 @@ export default defineConfig({
   schema: './src/schema/index.ts',
   out: './drizzle',
   dbCredentials: {
-    url: process.env.DATABASE_URL || 'postgres://homedash:homedash_secret_password@localhost:5432/homedash',
+    url: process.env.DATABASE_URL || '',
   },
   verbose: true,
   strict: true,

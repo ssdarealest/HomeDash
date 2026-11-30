@@ -55,6 +55,19 @@ describe('Self-Host Deployment Configuration', () => {
     expect(envContent).toContain('MINIO_SECRET_KEY=');
     expect(envContent).toContain('JWT_SECRET=');
     expect(envContent).toContain('PORT=3000');
+    expect(envContent).toContain('CORS_ORIGINS=');
+    expect(envContent).not.toContain('homedash_secret_password');
+    expect(envContent).not.toContain('homedash_super_secret_jwt_key');
+  });
+
+  it('requires production secrets instead of interpolating known credentials', () => {
+    const composeContent = readFileSync(join(deployDir, 'docker-compose.yml'), 'utf-8');
+
+    expect(composeContent).toContain('${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}');
+    expect(composeContent).toContain('${JWT_SECRET:?JWT_SECRET must be set}');
+    expect(composeContent).toContain('${MINIO_SECRET_KEY:?MINIO_SECRET_KEY must be set}');
+    expect(composeContent).not.toContain('homedash_super_secret_jwt_key_at_least_32_bytes_long');
+    expect(composeContent).not.toContain('homedash_minio_password');
   });
 
   it('should verify apps/server/Dockerfile exists with production multi-stage build', () => {
