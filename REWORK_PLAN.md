@@ -11,7 +11,7 @@
 ## Release assumptions and decisions to lock before implementation
 
 - The first supported release target is the self-hosted Docker server plus Android and iOS Flutter clients. Keep tablet layouts in scope. Treat Flutter Web as unsupported until its local database, secure key storage, crypto, platform capabilities, and sync behavior pass the same release gates; update the README if it is deferred.
-- Preserve the advertised product areas: daily operations, family health and care, family finance, caregiver access, an encrypted vault with emergency recovery, offline sync, Android notification ingestion, and peer sync. A feature is not considered shipped because its files or schema exist; it must have a usable end-to-end workflow and meaningful tests.
+- Preserve the committed product areas: daily operations, family health and care, family finance, caregiver access, an encrypted vault with emergency recovery, offline sync, and Android notification ingestion. Treat peer sync as an optional target and exclude it from release claims until the physical-device acceptance gates pass. A feature is not considered shipped because its files or schema exist; it must have a usable end-to-end workflow and meaningful tests.
 - Use passkeys as the primary account authentication method, consistent with the existing project direction. Do not ship options-only passkey routes or a demo role picker as authentication.
 - The README promises Shamir-based emergency recovery, while the current implementation wraps the household key for a single X25519 recipient. This plan recommends an explicitly documented 2-of-3 recovery threshold. Confirm the threshold and recovery-custodian model before implementing the new recovery format; if the product chooses a different policy, update the protocol, UI, tests, and documentation together.
 - Choose one versioned vault envelope and KDF format that both TypeScript and Dart can implement with maintained cryptographic libraries. Prefer the existing TypeScript XChaCha20-Poly1305 implementation if Dart compatibility and shared test vectors pass. Never implement encryption primitives by hand. Preserve old-format decryption only if real data has already been created and needs migration.
@@ -65,7 +65,7 @@ These findings set the implementation order and must have regression tests befor
 
 - [ ] Record baseline output for pnpm install --frozen-lockfile, pnpm build, pnpm test, pnpm lint, and pnpm typecheck. Separate pre-existing failures from later regressions.
 - [ ] Replace mobile echo scripts with real commands for Flutter analyze, Flutter test, Drift code generation, and supported target builds. Keep Vitest only for any remaining TypeScript tooling tests.
-- [ ] Add a deterministic Drift generation command using build_runner and verify generated output is committed or regenerated in CI according to one documented policy. Resolve the missing app_database.g.dart before depending on the app build.
+- [ ] Add a deterministic Drift generation command using build_runner and verify generated output is committed or regenerated in CI according to one documented policy. Resolve the missing app_database.g.dart before depending on the app build. The CI check must hash the generated file before and after a second generation and fail on a mismatch; do not rely on `git diff` because ignored generated files are invisible to it.
 - [ ] Add GitHub Actions or the repository's chosen CI workflow with Node/pnpm checks, Flutter SDK setup, Dart formatting/analyzer/tests, Android build, and generated-file cleanliness. Run iOS build validation on a macOS runner if iOS is a supported release target.
 - [ ] Add integration-test jobs for PostgreSQL and Valkey, and a Docker Compose configuration/smoke job. Keep fast unit tests separate from slower integration jobs.
 - [ ] Add dependency audit, secret scanning, formatting, and license checks for newly added dependencies. Pin supported tool versions in repository configuration.
@@ -780,7 +780,7 @@ The following packages are independently reviewable slices. Before each package,
 
 #### Product WP0 — Lock the release contract and unblock foundations
 
-**Depends on:** None for planning; foundation Phase 0 and Tasks 1–10 must pass before an R0 release.
+**Depends on:** None for planning; foundation Phase 0 and Tasks 1–10 must pass or be explicitly deferred with documentation and updated release claims before an R0 release. WP0 may collect and record evidence while those foundation gates run.
 
 **Files:** README.md and REWORK_PLAN.md; create docs/product/feature-matrix.md, docs/product/privacy-model.md, docs/architecture/product-decisions.md.
 
@@ -997,6 +997,8 @@ Use actual scripts established by the rework. New test paths above are planned d
     pnpm codegen
     git diff --exit-code
 
+For ignored generated outputs, `git diff` is insufficient. In `apps/mobile`, run Drift generation twice and compare the SHA-256 hashes of `lib/data/database/app_database.g.dart`, matching the CI check; fail if the hashes differ.
+
 Run generated-file cleanliness before unrelated working changes or compare only generated paths. Product acceptance requires real Dart execution, not source-string Vitest checks:
 
     cd apps/mobile
@@ -1043,7 +1045,7 @@ R1 additionally needs an observed setup/day-in-the-life rehearsal. R2 needs comp
 
 ### Delivery order, effort, and ownership
 
-**Critical path:** R0 trust gates → WP0 custom-host decisions → WP1 identity/privacy/local protection → WP2 calendar → WP3 reminders/inbox → WP4 daily workflow → R1 pilot.
+**Critical path:** R0 trust-gate evidence collection ↔ WP0 custom-host decisions → WP1 identity/privacy/local protection → WP2 calendar → WP3 reminders/inbox → WP4 daily workflow → R1 pilot. R0 release approval still requires every applicable gate to pass or have an explicitly documented deferment with corresponding claims updated.
 
 **R2 order:** WP5 safe ingestion first, then WP6 meals/pantry, WP7 finance, WP8 care, WP9 vault/assets, and WP10 portability/connectors. The domain slices can be staffed separately after shared contracts stabilize, but each retains one owner for its schema, API, client, sync, and acceptance evidence.
 
