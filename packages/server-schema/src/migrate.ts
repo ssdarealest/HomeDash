@@ -8,7 +8,8 @@ import { migrate } from 'drizzle-orm/postgres-js/migrator';
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 
 export interface MigrationOptions {
-  migrationsFolder?: string;
+  /** null is reserved for explicit standalone SQL diagnostic/upgrade fixtures. */
+  migrationsFolder?: string | null;
   rlsSqlPath?: string;
 }
 
@@ -32,21 +33,30 @@ export async function runMigrations(
     throw new Error('Migration clients require max_lifetime: 0 and idle_timeout: 0 to preserve the session lock.');
   }
 
-  const migrationsFolder = options?.migrationsFolder || join(moduleDir, '../drizzle');
-  const rlsPath = options?.rlsSqlPath || join(moduleDir, 'rls.sql');
+  const migrationsFolder = options?.migrationsFolder === null
+    ? null
+    : options?.migrationsFolder ?? join(moduleDir, '../drizzle');
+  // Policy/trigger DDL is versioned. Only explicit diagnostic/upgrade fixtures
+  // may apply a standalone SQL file; normal startup never reinstalls policies.
+  const rlsPath = options?.rlsSqlPath;
 
   try {
     await sql`select pg_advisory_lock(2147483647)`;
     try {
-      const db = drizzle(sql);
-      if (existsSync(migrationsFolder)) {
-        await migrate(db, { migrationsFolder });
+      if (migrationsFolder !== null) {
+        if (!existsSync(join(migrationsFolder, 'meta/_journal.json'))) {
+          throw new Error(`Required migration metadata is missing: ${migrationsFolder}`);
+        }
+        await migrate(drizzle(sql), { migrationsFolder });
       }
-      if (existsSync(rlsPath)) {
+      if (rlsPath) {
+        if (!existsSync(rlsPath)) throw new Error(`Required standalone migration SQL is missing: ${rlsPath}`);
         const rlsSql = readFileSync(rlsPath, 'utf-8');
         await sql.begin(async (transaction) => {
           await transaction.unsafe(rlsSql);
         });
+      } else if (migrationsFolder === null) {
+        throw new Error('Standalone migration mode requires an explicit SQL file.');
       }
     } finally {
       const [result] = await sql`select pg_advisory_unlock(2147483647) as released`;

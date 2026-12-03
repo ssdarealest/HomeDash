@@ -1,6 +1,6 @@
 # Authentication continuation: persisted accounts and caregiver access
 
-Task 3 remains in progress. Backend passkey authentication and persisted account/caregiver identity, invitations, sessions, refresh and revocation now exist. Caregiver health actions are checked against the signed patient and persisted granted actions. The full ordinary-role/self-resource matrix, least-privilege authentication database roles/functions and request RLS transactions, rate limits, device-management/account-recovery workflows, shift-assignment/window policy, integration action authorization and Flutter/native integration remain release blockers in `REWORK_PLAN.md`.
+Task 3 remains in progress. Backend passkey authentication and persisted account/caregiver identity, invitations, sessions, refresh and revocation now exist. Caregiver health actions are checked against the signed patient and persisted granted actions. The full ordinary-role/self-resource matrix, least-privilege authentication database roles/functions and production transaction-aware domain repositories, rate limits, device-management/account-recovery workflows, shift-assignment/window policy, integration action authorization and Flutter/native integration remain release blockers in `REWORK_PLAN.md`.
 
 ## Access and renewal
 
@@ -41,7 +41,7 @@ Caregivers can access only the patient in their signed `patientMemberId`, within
 
 This intentionally tightens earlier caregiver sync/shift behavior. Caregiver clients must use the scoped REST endpoints and show sync/realtime as unavailable; no end-to-end Flutter compatibility is claimed. Public passkey/login/operator-bootstrap and integration endpoints retain their own authentication requirements; the bearer capability boundary does not replace them.
 
-Existing admin/senior/teen health permissions are preserved in this slice. The complete ordinary-role/self-resource matrix, shift-assignment/window policy, integration action-token authorization and authenticated transaction-local RLS remain separate release gates. The current raw in-memory `HealthService` is a trusted background/fixture adapter; future persistent repositories must apply the same scope in the query/write transaction, rather than treating application filtering as database isolation.
+Existing admin/senior/teen health permissions are preserved in this slice. The complete ordinary-role/self-resource matrix, shift-assignment/window policy, integration action-token authorization and production transaction-local RLS remain separate release gates. The tested transaction foundation and versioned policy boundary are described in `docs/database-authorization-progress.md`. The current raw in-memory `HealthService` is a trusted background/fixture adapter; future persistent repositories must apply the same scope in the query/write transaction, rather than treating application filtering as database isolation.
 
 ## Storage, rollout, and deployment
 
@@ -51,7 +51,7 @@ Production/development Compose configure Valkey AOF, `appendfsync always`, persi
 
 Prior account sessions remain backed by their existing database rows; new access tokens gain member identity on renewal. Caregiver clients need explicit action grants, secure refresh storage and the scoped REST workflow. Device-management UI/API, signing-key deployment automation and account recovery remain unfinished Task 3 work.
 
-Migration startup takes a PostgreSQL session advisory lock. Pass a URL (the runner owns and closes a dedicated client) or an exclusively used injected client configured with `max: 1`, `max_lifetime: 0`, and `idle_timeout: 0`. Timed or pooled clients are rejected to prevent moving the lock between backend sessions. Caller-owned clients remain caller-owned.
+Migration startup takes a PostgreSQL session advisory lock. Pass a URL (the runner owns and closes a dedicated client) or an exclusively used injected client configured with `max: 1`, `max_lifetime: 0`, and `idle_timeout: 0`. Timed or pooled clients are rejected to prevent moving the lock between backend sessions. Caller-owned clients remain caller-owned. RLS/CDC definitions now run once through versioned migration `0003`, not on every startup; missing migration metadata fails closed. The transaction foundation requires already-verified current scope and every protected query to use its returned transaction. It does not provision the production runtime/authentication roles or replace the remaining in-memory domain services. See `docs/database-authorization-progress.md`.
 
 
 ## Persisted passkey accounts

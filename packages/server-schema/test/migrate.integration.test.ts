@@ -10,11 +10,11 @@ describe.skipIf(!url)('migration advisory lock (PostgreSQL)', () => {
   let directory: string;
   const table = `migration_lock_${crypto.randomUUID().replaceAll('-', '')}`;
   const sql = postgres(url!, { max: 1, max_lifetime: 0, idle_timeout: 0 });
-  let options: { migrationsFolder: string; rlsSqlPath: string };
+  let options: { migrationsFolder: null; rlsSqlPath: string };
 
   beforeAll(async () => {
     directory = mkdtempSync(join(tmpdir(), 'homedash-migrations-'));
-    options = { migrationsFolder: join(directory, 'absent'), rlsSqlPath: join(directory, 'rls.sql') };
+    options = { migrationsFolder: null, rlsSqlPath: join(directory, 'rls.sql') };
     await sql.unsafe(`CREATE TABLE ${table} (attempt integer NOT NULL)`);
     writeFileSync(options.rlsSqlPath, `INSERT INTO ${table} SELECT count(*) + 1 FROM ${table}; SELECT pg_sleep(0.1);`);
   });
@@ -80,7 +80,9 @@ describe.skipIf(!url)('migration advisory lock (PostgreSQL)', () => {
       const prior = join(directory, 'prior-auth'); mkdirSync(join(prior, 'meta'), { recursive: true });
       const source = join(__dirname, '../drizzle');
       const journal = JSON.parse(readFileSync(join(source, 'meta/_journal.json'), 'utf8'));
-      journal.entries = journal.entries.slice(0, -1);
+      // Pin the pre-caregiver release; later policy-only migrations must not
+      // silently change what this populated upgrade fixture represents.
+      journal.entries = journal.entries.filter((entry: {idx:number}) => entry.idx <= 1);
       writeFileSync(join(prior, 'meta/_journal.json'), JSON.stringify(journal));
       for (const entry of journal.entries) copyFileSync(join(source, `${entry.tag}.sql`), join(prior, `${entry.tag}.sql`));
       await runMigrations(upgradedUrl.toString(), { migrationsFolder: prior });
@@ -101,6 +103,17 @@ describe.skipIf(!url)('migration advisory lock (PostgreSQL)', () => {
       await target.end(); await sql.unsafe(`DROP DATABASE ${database}`);
     }
   }, 30_000);
+
+  it.each(['missing','empty'])('fails closed when required migration metadata is %s', async state => {
+    const folder=join(directory,`required-${state}`);
+    if(state==='empty')mkdirSync(folder);
+    await expect(runMigrations(url!,{migrationsFolder:folder})).rejects.toThrow(/migration|journal|metadata/i);
+  });
+
+  it('requires an existing explicit SQL file for standalone migration fixtures', async () => {
+    await expect(runMigrations(url!, { migrationsFolder: null })).rejects.toThrow('requires an explicit SQL file');
+    await expect(runMigrations(url!, { migrationsFolder: null, rlsSqlPath: join(directory, 'missing.sql') })).rejects.toThrow('SQL is missing');
+  });
 
   it('serializes two concurrent startup callers through the policy transaction', async () => {
     await Promise.all([runMigrations(url!, options), runMigrations(url!, options)]);

@@ -20,19 +20,6 @@ describe('Database Migration Pipeline & Seeding', () => {
     expect(typeof runMigrations).toBe('function');
   });
 
-  it('keeps the RLS policy script safe to apply repeatedly', () => {
-    const rlsPath = join(rootDir, 'src', 'rls.sql');
-    const sql = readFileSync(rlsPath, 'utf-8');
-    const creates = [...sql.matchAll(/^CREATE POLICY (\w+) ON (\w+)$/gm)];
-    const drops = [...sql.matchAll(/^DROP POLICY IF EXISTS (\w+) ON (\w+);$/gm)];
-
-    expect(creates.length).toBeGreaterThan(0);
-    expect(drops.length).toBe(creates.length);
-    expect(drops.map((match) => `${match[1]} ON ${match[2]}`).sort()).toEqual(
-      creates.map((match) => `${match[1]} ON ${match[2]}`).sort(),
-    );
-  });
-
   it('does not embed a database fallback in the migration or Drizzle configuration', () => {
     const migration = readFileSync(join(rootDir, 'src', 'migrate.ts'), 'utf-8');
     const drizzleConfig = readFileSync(join(rootDir, 'drizzle.config.ts'), 'utf-8');
