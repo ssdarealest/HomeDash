@@ -34,6 +34,7 @@ describe('server configuration', () => {
         bucket: 'homedash-assets',
       },
       jwtSecret: validEnvironment.JWT_SECRET,
+      jwtExpiresIn: '15m',
       webauthn: {
         rpId: 'dash.example.test',
         origin: 'https://dash.example.test',

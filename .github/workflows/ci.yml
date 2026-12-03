@@ -165,7 +165,9 @@ jobs:
       - name: Exercise Valkey cache roundtrip
         env:
           VALKEY_URL: redis://localhost:6379
-        run: pnpm --filter @homedash/server-runtime test:integration
+        run: |
+          pnpm --filter @homedash/server-runtime test:integration
+          pnpm --filter @homedash/server test:integration
 
   compose-smoke:
     name: Docker Compose infrastructure smoke

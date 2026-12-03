@@ -9,6 +9,7 @@
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
     "test": "vitest run",
+    "test:integration": "vitest run test/auth.integration.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

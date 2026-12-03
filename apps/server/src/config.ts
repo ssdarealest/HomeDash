@@ -12,7 +12,7 @@ const environmentSchema = z.object({
   MINIO_SECRET_KEY: z.string().min(1).optional(),
   MINIO_DEFAULT_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/).default('homedash-assets'),
   JWT_SECRET: z.string().min(1).optional(),
-  JWT_EXPIRES_IN: z.string().min(1).default('7d'),
+  JWT_EXPIRES_IN: z.string().min(1).default('15m'),
   WEBAUTHN_RP_NAME: z.string().min(1).default('HomeDash Family OS'),
   WEBAUTHN_RP_ID: z.string().min(1).optional(),
   WEBAUTHN_ORIGIN: z.string().url().optional(),

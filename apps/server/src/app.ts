@@ -18,6 +18,8 @@ import {
   AndroidIngestService,
   VaultBreakGlassService,
   BotNotificationDispatcher,
+  type CacheClient,
+  InMemoryCacheClient,
 } from '@homedash/server-runtime';
 import { createAuthRouter } from './routes/auth';
 import { createSyncRouter } from './routes/sync';
@@ -31,6 +33,7 @@ import { createNotificationsRouter } from './routes/notifications';
 
 export interface AppOptions {
   jwtSecret?: string;
+  authCache?: CacheClient;
   magicLinkSecret?: string;
   rpId?: string;
   corsOrigins?: string[];
@@ -52,6 +55,7 @@ export function createApp(opts?: AppOptions) {
   if (!jwtSecret) {
     throw new Error('JWT_SECRET must be provided when constructing the server app.');
   }
+  const authCache = opts?.authCache ?? new InMemoryCacheClient();
   const pubsub = opts?.pubsub || new SyncPubSub();
   const healthService = opts?.healthService || new HealthService();
   const financeService = opts?.financeService || new FinanceService();
@@ -96,6 +100,18 @@ export function createApp(opts?: AppOptions) {
     origin: opts?.corsOrigins?.length ? opts.corsOrigins : '*',
   }));
 
+  // Validate presented sessions and revocation once before any router, including
+  // legacy aliases and SSE. Individual protected routers still require auth.
+  app.use('*', async (c, next) => {
+    c.set('authCache' as any, authCache);
+    // Refresh authenticates its own rotating credential, even if a client's
+    // common headers still contain the expired access token.
+    if (c.req.header('Authorization') && c.req.path !== '/api/v1/auth/refresh') {
+      return authMiddleware(jwtSecret, authCache)(c, next);
+    }
+    await next();
+  });
+
   // Block caregivers from financial ledgers and zero-knowledge vault globally
   app.use('*', blockCaregiverFromSensitiveModules(jwtSecret));
 
@@ -131,6 +147,7 @@ export function createApp(opts?: AppOptions) {
   const authRouter = createAuthRouter({
     jwtSecret,
     magicLinkSecret: opts?.magicLinkSecret,
+    cache: authCache,
     rpId: opts?.rpId,
   });
   app.route('/api/v1/auth', authRouter);
@@ -147,6 +164,7 @@ export function createApp(opts?: AppOptions) {
   const realtimeRouter = createRealtimeRouter({
     pubsub,
     jwtSecret,
+    authCache,
   });
   app.route('/api/v1/realtime', realtimeRouter);
   app.route('/realtime', realtimeRouter);

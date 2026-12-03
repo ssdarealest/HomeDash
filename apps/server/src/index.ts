@@ -1,11 +1,13 @@
 import { createApp } from './app';
 import { runMigrations } from '@homedash/server-schema/migrate';
+import { ValkeyCacheClient } from '@homedash/server-runtime';
 import { loadServerConfig } from './config';
 
 const config = loadServerConfig();
 let migrationsReady = config.nodeEnv !== 'production';
 const app = createApp({
   jwtSecret: config.jwtSecret,
+  authCache: new ValkeyCacheClient(config.valkeyUrl),
   rpId: config.webauthn.rpId,
   corsOrigins: config.corsOrigins,
   isReady: () => migrationsReady,
