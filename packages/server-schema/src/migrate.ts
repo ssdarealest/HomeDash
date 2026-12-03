@@ -16,28 +16,44 @@ export async function runMigrations(
   databaseUrlOrClient: string | ReturnType<typeof postgres>,
   options?: MigrationOptions
 ): Promise<void> {
-  const sql = typeof databaseUrlOrClient === 'string'
-    ? postgres(databaseUrlOrClient, { max: 1 })
+  const ownsClient = typeof databaseUrlOrClient === 'string';
+  const sql = ownsClient
+    ? postgres(databaseUrlOrClient, { max: 1, max_lifetime: 0, idle_timeout: 0 })
     : databaseUrlOrClient;
 
-  const db = drizzle(sql);
+  // Session advisory locks require a dedicated, single-connection client.
+  // Do not inject a shared runtime pool here: acquisition, migrations, and
+  // unlock must use the same session without unrelated queries interleaving.
+  if (sql.options.max !== 1) {
+    throw new Error('Migrations require a dedicated PostgreSQL client with max: 1.');
+  }
+
+  if (sql.options.max_lifetime !== 0 || (sql.options.idle_timeout ?? 0) !== 0) {
+    throw new Error('Migration clients require max_lifetime: 0 and idle_timeout: 0 to preserve the session lock.');
+  }
 
   const migrationsFolder = options?.migrationsFolder || join(moduleDir, '../drizzle');
-  if (existsSync(migrationsFolder)) {
-    await migrate(db, { migrationsFolder });
-  }
-
-  // Apply Row-Level Security & CDC trigger policies
   const rlsPath = options?.rlsSqlPath || join(moduleDir, 'rls.sql');
-  if (existsSync(rlsPath)) {
-    const rlsSql = readFileSync(rlsPath, 'utf-8');
-    await sql.begin(async (transaction) => {
-      await transaction.unsafe(rlsSql);
-    });
-  }
 
-  if (typeof databaseUrlOrClient === 'string') {
-    await sql.end();
+  try {
+    await sql`select pg_advisory_lock(2147483647)`;
+    try {
+      const db = drizzle(sql);
+      if (existsSync(migrationsFolder)) {
+        await migrate(db, { migrationsFolder });
+      }
+      if (existsSync(rlsPath)) {
+        const rlsSql = readFileSync(rlsPath, 'utf-8');
+        await sql.begin(async (transaction) => {
+          await transaction.unsafe(rlsSql);
+        });
+      }
+    } finally {
+      const [result] = await sql`select pg_advisory_unlock(2147483647) as released`;
+      if (!result?.released) throw new Error('Migration advisory lock was lost before completion.');
+    }
+  } finally {
+    if (ownsClient) await sql.end();
   }
 }
 
