@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
-import { verifySessionToken, isSessionActive, type CacheClient, type SessionAuthority, type SyncPubSub } from '@homedash/server-runtime';
+import { verifySessionToken, isSessionActive, canAccessHouseholdChannel, type CacheClient, type SessionAuthority, type SyncPubSub } from '@homedash/server-runtime';
 
 export interface RealtimeRouterOptions {
   pubsub: SyncPubSub;
@@ -24,6 +24,10 @@ export function createRealtimeRouter(opts: RealtimeRouterOptions) {
     const payload = await verifySessionToken(token, jwtSecret);
     if (!payload || !await isSessionActive(payload, authCache, sessionAuthority)) {
       return c.json({ error: 'Unauthorized: invalid or expired session token' }, 401);
+    }
+
+    if (!canAccessHouseholdChannel(payload.role)) {
+      return c.json({ error: 'Forbidden: action or resource is outside the session scope' }, 403);
     }
 
     const householdId = payload.householdId;

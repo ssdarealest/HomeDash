@@ -74,9 +74,9 @@ export class HealthService {
   private allergies = new Map<string, MedicalAllergyRecord>();
 
   // --- Medications ---
-  async getMedications(householdId: string): Promise<MedicationRecord[]> {
+  async getMedications(householdId: string, patientMemberId?: string): Promise<MedicationRecord[]> {
     return Array.from(this.medications.values()).filter(
-      (m) => m.householdId === householdId
+      (m) => m.householdId === householdId && (!patientMemberId || m.patientMemberId === patientMemberId)
     );
   }
 
@@ -200,18 +200,27 @@ export class HealthService {
 
   async getMedicationLogs(
     householdId: string,
-    medicationId?: string
+    medicationId?: string,
+    patientMemberId?: string
   ): Promise<MedicationLogRecord[]> {
     return Array.from(this.medicationLogs.values()).filter(
-      (l) => l.householdId === householdId && (!medicationId || l.medicationId === medicationId)
+      (l) => {
+        const medication = this.medications.get(l.medicationId);
+        return l.householdId === householdId && (!medicationId || l.medicationId === medicationId) &&
+          (!patientMemberId || medication?.householdId === householdId && medication.patientMemberId === patientMemberId);
+      }
     );
   }
 
   // --- Caregiver Shifts ---
-  async getShifts(householdId: string): Promise<CaregiverShiftRecord[]> {
+  async getShifts(householdId: string, patientMemberId?: string): Promise<CaregiverShiftRecord[]> {
     return Array.from(this.shifts.values()).filter(
-      (s) => s.householdId === householdId
+      (s) => s.householdId === householdId && (!patientMemberId || s.patientMemberId === patientMemberId)
     );
+  }
+
+  async getShift(id: string): Promise<CaregiverShiftRecord | null> {
+    return this.shifts.get(id) ?? null;
   }
 
   async createShift(input: {

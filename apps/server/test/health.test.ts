@@ -29,6 +29,7 @@ describe('Health Service, Escalation Worker & Routes (Phase 5 Task 3)', () => {
       {
         userId: 'caregiver-user-id',
         householdId,
+        patientMemberId,
         role: 'caregiver_guest',
       },
       jwtSecret
@@ -140,7 +141,7 @@ describe('Health Service, Escalation Worker & Routes (Phase 5 Task 3)', () => {
     expect(alerts.length).toBe(0);
   });
 
-  it('handles caregiver shift swap and checkin', async () => {
+  it('lets an administrator manage caregiver shift assignments', async () => {
     // 1. Create shift
     const createShiftRes = await app.request('/api/v1/health/shifts', {
       method: 'POST',
@@ -161,13 +162,13 @@ describe('Health Service, Escalation Worker & Routes (Phase 5 Task 3)', () => {
     const shift = await createShiftRes.json();
     expect(shift.status).toBe('scheduled');
 
-    // 2. Swap shift
+    // 2. An administrator swaps the shift
     const newCaregiverId = '44444444-5555-4444-a444-444444444444';
     const swapRes = await app.request(`/api/v1/health/shifts/${shift.id}/swap`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${caregiverToken}`,
+        Authorization: `Bearer ${adminToken}`,
       },
       body: JSON.stringify({
         targetMemberId: newCaregiverId,

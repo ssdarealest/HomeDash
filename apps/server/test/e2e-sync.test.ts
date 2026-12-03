@@ -343,16 +343,9 @@ describe('End-to-End Multi-Device Collaborative Sync Simulation', () => {
 
     await clientA.coordinator.push();
 
-    // 3. Caregiver pulls changes
-    const caregiverPullRes = await caregiverClient.coordinator.pull();
-
-    // Caregiver must only receive the chore, NEVER the financial transaction!
-    expect(caregiverPullRes.pulledCount).toBe(1);
-    const caregiverChore = await caregiverClient.store.getLocalRecord('chores', choreId);
-    expect(caregiverChore).not.toBeNull();
-    expect(caregiverChore?.data.title).toBe('Feed goldfish');
-
-    const caregiverFinance = await caregiverClient.store.getLocalRecord('finance_transactions', financeTxId);
-    expect(caregiverFinance).toBeNull();
+    // 3. Patient-unaware sync must not disclose household rows or counts.
+    await expect(caregiverClient.coordinator.pull()).rejects.toThrow();
+    expect(await caregiverClient.store.getLocalRecord('chores', choreId)).toBeNull();
+    expect(await caregiverClient.store.getLocalRecord('finance_transactions', financeTxId)).toBeNull();
   });
 });

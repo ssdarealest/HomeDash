@@ -1,16 +1,36 @@
 # Authentication continuation: session and replay contract
 
-Task 3 remains in progress. This document describes the session/replay foundation; it does not establish production-ready authentication. Backend passkey registration/assertion verification and persisted account identity/session checks now exist. Caregiver identity/invitation persistence, route/service patient and action authorization, least-privilege authentication database access/RLS transactions, rate limits, device-management/account-recovery workflows, and client/platform integration remain release blockers in `REWORK_PLAN.md`.
+Task 3 remains in progress. This document describes the session/replay foundation; it does not establish production-ready authentication. Backend passkey registration/assertion verification and persisted account identity/session checks now exist. Caregiver identity/invitation persistence, the full ordinary-role/resource matrix, least-privilege authentication database access/RLS transactions, rate limits, device-management/account-recovery workflows, and client/platform integration remain release blockers in `REWORK_PLAN.md`.
 
 ## Access and renewal
 
-- Send `Authorization: Bearer <sessionToken>` on protected HTTP and SSE requests. Query-string bearer tokens are rejected. Browser EventSource clients need a future short-lived stream-ticket flow; do not put a session token into a URL.
+- Send `Authorization: Bearer <sessionToken>` on protected HTTP and, for household members, SSE requests. Query-string bearer tokens are rejected. Browser EventSource clients need a future short-lived stream-ticket flow; do not put a session token into a URL.
 - Access JWTs carry issuer `homedash`, audience `homedash-api`, matching subject/user ID, a unique session ID, household and role, issue time, and expiry. Default lifetime is 15 minutes; lifetimes above one hour are rejected.
-- Consuming a valid caregiver invitation creates a shared grant tied to its household, patient, user, and absolute invitation expiry. Only one concurrent consume succeeds. Patient identity is included in the signed access token; **patient/action enforcement across the domain APIs is still pending**.
+- Consuming a valid caregiver invitation creates a shared grant tied to its household, patient, user, and absolute invitation expiry. Only one concurrent consume succeeds. Patient identity is included in the signed access token. The health API enforces that scope and a limited action set as described below; unscoped caregiver channels are denied.
 - Consume and refresh responses include `sessionToken`, `expiresAt`, `refreshToken`, and `refreshExpiresAt`. Store refresh credentials securely on the client. POST `{ "refreshToken": "..." }` to `/api/v1/auth/refresh` to rotate to a new access/refresh pair until the invitation expires. The endpoint authenticates the refresh credential even if common request headers still carry an expired access token.
 - Each refresh credential works once across server replicas. Concurrent refresh attempts produce at most one successful response. The server stores only its SHA-256 digest as a cache key, never its reusable plaintext. A network/cache failure during rotation can require a new invitation; refresh retry/idempotency UX remains future work.
 - POST `/api/v1/auth/logout` with the current bearer token. This revokes that access session; for caregiver sessions it deletes the shared grant, invalidating all its access and refresh credentials. Other independent sessions remain active.
-- SSE rechecks authorization before each invalidation and heartbeat. It closes at token expiry; idle logout is detected within the 30-second heartbeat interval. Cache failures close the stream rather than deliver more events. The client must reconnect with a renewed access token.
+- Household-member SSE rechecks authorization before each invalidation and heartbeat. It closes at token expiry; idle logout is detected within the 30-second heartbeat interval. Cache failures close the stream rather than deliver more events. The client must reconnect with a renewed access token.
+
+## Caregiver health capability boundary
+
+Caregivers can access only the patient in their signed `patientMemberId`, within the signed household. Every health route uses a session-bound `AuthorizedHealthService`; action and resource checks run before writes. List endpoints derive scope on the server even if the client supplies no filter. Medication logs resolve their medication's patient and household; unresolvable or mismatched records are excluded for caregivers. Missing caregiver patient scope is denied.
+
+| Capability | Caregiver behavior |
+| --- | --- |
+| Read medications and dose logs | Assigned patient only; a caller-selected medication must match that patient and household |
+| Record taken dose or snooze | Assigned patient's stored medication only; request fields cannot move its scope |
+| Read vitals, trends and allergies; record vitals | Assigned patient only; trends can derive an omitted member ID from the signed scope |
+| Read shifts | Assigned patient only |
+| Change prescriptions, allergies or shift assignments; shift check-in | Denied. A guest identity is not yet a verified persisted membership/shift assignment |
+| Finance, vault, daily operations, ingestion and notification HTTP routes | No caregiver bearer capability; their separate integration credentials are not granted by a caregiver session |
+| Sync push/pull and realtime SSE, including legacy aliases | Denied until patient/action-aware journal and event authorization exist. Filtering only finance/vault tables is insufficient |
+| Profile, refresh and logout | Available for the current grant |
+| Newly introduced routes | Denied for caregiver bearer sessions until an explicit capability is added and scoped |
+
+This intentionally tightens earlier caregiver sync/shift behavior. Caregiver clients must use the scoped REST endpoints and show sync/realtime as unavailable; no end-to-end Flutter compatibility is claimed. Public passkey/login/operator-bootstrap and integration endpoints retain their own authentication requirements; the bearer capability boundary does not replace them.
+
+Existing admin/senior/teen health permissions are preserved in this slice. The complete ordinary-role/self-resource matrix, persisted caregiver membership/invitation/revocation, allowed-action grants, shift windows, integration action-token authorization and authenticated transaction-local RLS remain separate release gates. The current raw in-memory `HealthService` is a trusted background/fixture adapter; future persistent repositories must apply the same scope in the query/write transaction, rather than treating application filtering as database isolation.
 
 ## Storage, rollout, and deployment
 

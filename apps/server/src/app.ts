@@ -8,7 +8,7 @@ import {
 import {
   authMiddleware,
   requireRole,
-  blockCaregiverFromSensitiveModules,
+  caregiverCapabilityBoundary,
   SyncService,
   SyncPubSub,
   InMemorySyncJournalStore,
@@ -125,8 +125,8 @@ export function createApp(opts?: AppOptions) {
     await next();
   });
 
-  // Block caregivers from financial ledgers and zero-knowledge vault globally
-  app.use('*', blockCaregiverFromSensitiveModules(jwtSecret));
+  // Guest capabilities are explicit; patient/resource checks live in the health boundary.
+  app.use('*', caregiverCapabilityBoundary());
 
   // Health check
   app.get('/health', (c) => {

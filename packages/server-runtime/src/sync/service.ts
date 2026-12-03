@@ -1,3 +1,4 @@
+import { AccessDeniedError, canAccessHouseholdChannel } from '../authorization';
 import { HybridLogicalClock } from '@homedash/shared';
 import type {
   SyncPushRequest,
@@ -122,6 +123,7 @@ export class SyncService {
     userRole: string,
     request: SyncPushRequest
   ): Promise<SyncPushResponse> {
+    if (!canAccessHouseholdChannel(userRole)) throw new AccessDeniedError();
     if (request.householdId !== householdId) {
       throw new Error('Forbidden: householdId mismatch');
     }
@@ -130,10 +132,6 @@ export class SyncService {
     for (const mutation of request.mutations) {
       if (!ALLOWED_SYNC_TABLES.has(mutation.entityTable)) {
         throw new Error(`Table not eligible for synchronization: ${mutation.entityTable}`);
-      }
-
-      if (userRole === 'caregiver_guest' && SENSITIVE_CAREGIVER_TABLES.has(mutation.entityTable)) {
-        throw new Error('Forbidden: Caregivers cannot modify sensitive financial or vault records');
       }
 
       if (mutation.entityTable === 'vault_items' && userRole !== 'admin') {
@@ -185,6 +183,7 @@ export class SyncService {
     userRole: string,
     request: SyncPullRequest
   ): Promise<SyncPullResponse> {
+    if (!canAccessHouseholdChannel(userRole)) throw new AccessDeniedError();
     if (request.householdId !== householdId) {
       throw new Error('Forbidden: householdId mismatch');
     }
@@ -195,11 +194,9 @@ export class SyncService {
       request.limit
     );
 
-    // Filter out sensitive records if caregiver_guest or non-admin
+    // Non-admin household members do not receive vault records.
     let filteredChanges = changes;
-    if (userRole === 'caregiver_guest') {
-      filteredChanges = changes.filter((c) => !SENSITIVE_CAREGIVER_TABLES.has(c.entityTable));
-    } else if (userRole !== 'admin') {
+    if (userRole !== 'admin') {
       filteredChanges = changes.filter((c) => c.entityTable !== 'vault_items');
     }
 
