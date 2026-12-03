@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, readFileSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import postgres from 'postgres';
@@ -37,6 +37,36 @@ describe.skipIf(!url)('migration advisory lock (PostgreSQL)', () => {
       expect((await isolated`SELECT name FROM households`).map(row => row.name)).toEqual(['Preserved household']);
     } finally {
       await isolated.end();
+      await sql.unsafe(`DROP DATABASE ${database}`);
+    }
+  }, 30_000);
+
+  it('upgrades populated identity data and enforces composite session ownership', async () => {
+    const database = `hd_upgrade_${crypto.randomUUID().replaceAll('-', '')}`;
+    await sql.unsafe(`CREATE DATABASE ${database}`);
+    const upgradedUrl = new URL(url!); upgradedUrl.pathname = `/${database}`;
+    const target = postgres(upgradedUrl.toString(), { max: 1 });
+    try {
+      const legacy = join(directory, 'legacy');
+      mkdirSync(join(legacy, 'meta'), { recursive: true });
+      const source = join(__dirname, '../drizzle');
+      const journal = JSON.parse(readFileSync(join(source, 'meta/_journal.json'), 'utf8'));
+      journal.entries = journal.entries.slice(0, 1);
+      writeFileSync(join(legacy, 'meta/_journal.json'), JSON.stringify(journal));
+      copyFileSync(join(source, `${journal.entries[0].tag}.sql`), join(legacy, `${journal.entries[0].tag}.sql`));
+      await runMigrations(upgradedUrl.toString(), { migrationsFolder: legacy });
+      const [home] = await target`INSERT INTO households (name) VALUES ('Preserved home') RETURNING id`;
+      const [person] = await target`INSERT INTO users (full_name) VALUES ('Preserved member') RETURNING id`;
+      const [member] = await target`INSERT INTO household_members (household_id, user_id, role) VALUES (${home.id}, ${person.id}, 'admin') RETURNING id`;
+      await runMigrations(upgradedUrl.toString());
+      expect((await target`SELECT id, full_name FROM users`)[0]).toMatchObject({ id: person.id, full_name: 'Preserved member' });
+      expect((await target`SELECT id, revoked_at FROM household_members`)[0]).toMatchObject({ id: member.id, revoked_at: null });
+      await target`INSERT INTO auth_credentials (id, user_id, public_key, device_type, backed_up) VALUES ('fixture-key', ${person.id}, 'fixture-public-key', 'singleDevice', false)`;
+      const [other] = await target`INSERT INTO households (name) VALUES ('Other home') RETURNING id`;
+      await expect(target`INSERT INTO auth_sessions (user_id, household_id, member_id, credential_id, refresh_hash, expires_at)
+        VALUES (${person.id}, ${other.id}, ${member.id}, 'fixture-key', 'fixture-hash', now() + interval '1 hour')`).rejects.toMatchObject({ code: '23503' });
+    } finally {
+      await target.end();
       await sql.unsafe(`DROP DATABASE ${database}`);
     }
   }, 30_000);
