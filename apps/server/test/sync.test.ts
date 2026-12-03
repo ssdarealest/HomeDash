@@ -144,7 +144,7 @@ describe('Server Sync REST API', () => {
     expect(res.status).toBe(403);
   });
 
-  it('should filter out financial changes when caregiver pulls delta changes', async () => {
+  it('denies household sync to caregivers until it supports patient scope', async () => {
     await journalStore.recordChange({
       householdId,
       entityTable: 'chores',
@@ -177,10 +177,8 @@ describe('Server Sync REST API', () => {
       body: JSON.stringify(pullBody),
     });
 
-    expect(res.status).toBe(200);
-    const data = await res.json();
-    expect(data.changes.length).toBe(1);
-    expect(data.changes[0].entityTable).toBe('chores');
+    expect(res.status).toBe(403);
+    expect(await res.json()).not.toHaveProperty('changes');
   });
 
   it('should reject push mutations targeting unwhitelisted tables with 400', async () => {

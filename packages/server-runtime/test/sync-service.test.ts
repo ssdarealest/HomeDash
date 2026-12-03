@@ -122,7 +122,7 @@ describe('Tier 4 Server Sync Service', () => {
     expect(pullRes.hasMore).toBe(false);
   });
 
-  it('should strip financial change records from pull response when role is caregiver_guest', async () => {
+  it('denies unscoped household pulls for caregivers even with non-financial rows', async () => {
     // 1 chore change + 1 finance change
     await journalStore.recordChange({
       householdId,
@@ -147,10 +147,7 @@ describe('Tier 4 Server Sync Service', () => {
       limit: 10,
     };
 
-    const pullRes = await syncService.processPull(householdId, 'caregiver_guest', pullReq);
-    // Caregiver should only see the chore change, NOT the finance transaction!
-    expect(pullRes.changes.length).toBe(1);
-    expect(pullRes.changes[0].entityTable).toBe('chores');
+    await expect(syncService.processPull(householdId, 'caregiver_guest', pullReq)).rejects.toThrow(/Forbidden/);
   });
 
   it('should allow pushing and pulling canonical health domain tables', async () => {

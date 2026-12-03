@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { createHmac } from 'node:crypto';
+import { describe, it, expect, vi } from 'vitest';
 import {
   generateCaregiverMagicToken,
   verifyCaregiverMagicToken,
@@ -55,5 +56,31 @@ describe('Caregiver Magic Link Auth', () => {
     const token = await generateCaregiverMagicToken(opts, secret);
     const claims = await verifyCaregiverMagicToken(token, secret);
     expect(claims).toBeNull();
+  });
+});
+
+
+describe('Caregiver token claim validation', () => {
+  const secret = 'caregiver-token-validation-test-secret';
+  const claims = { householdId: 'household-1', patientMemberId: 'patient-1', caregiverName: 'Caregiver', role: 'caregiver_guest', tokenId: 'invite-1', expiresAt: Date.now() + 60_000 };
+  const signed = (payload: unknown, header = { alg: 'HS256', typ: 'CAREGIVER_MAGIC' }) => {
+    const data = `${Buffer.from(JSON.stringify(header)).toString('base64url')}.${Buffer.from(JSON.stringify(payload)).toString('base64url')}`;
+    return `${data}.${createHmac('sha256', secret).update(data).digest('base64url')}`;
+  };
+  it.each([
+    { expiresAt: undefined }, { expiresAt: 'tomorrow' }, { expiresAt: null },
+    { patientMemberId: '' }, { householdId: '' }, { role: 'admin' }, { tokenId: undefined },
+  ])('rejects signed malformed claims %j', async override => {
+    expect(await verifyCaregiverMagicToken(signed({ ...claims, ...override }), secret)).toBeNull();
+  });
+  it('rejects tokens belonging to another protocol', async () => {
+    expect(await verifyCaregiverMagicToken(signed(claims, { alg: 'HS256', typ: 'JWT' }), secret)).toBeNull();
+  });
+  it('gives separate invites distinct identities even in the same millisecond', async () => {
+    vi.useFakeTimers();
+    try {
+      const invite = { householdId: 'household-1', patientMemberId: 'patient-1', caregiverName: 'Caregiver' };
+      expect(await generateCaregiverMagicToken(invite, secret)).not.toBe(await generateCaregiverMagicToken(invite, secret));
+    } finally { vi.useRealTimers(); }
   });
 });

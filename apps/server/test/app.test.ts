@@ -16,6 +16,17 @@ describe('Hono Backend Application', () => {
     expect(body.timestamp).toBeDefined();
   });
 
+  it('should expose readiness separately from liveness', async () => {
+    const notReadyApp = createApp({ jwtSecret, isReady: () => false });
+    const notReadyResponse = await notReadyApp.request('/ready');
+    expect(notReadyResponse.status).toBe(503);
+    expect(await notReadyResponse.json()).toMatchObject({ status: 'not_ready' });
+
+    const readyResponse = await app.request('/ready');
+    expect(readyResponse.status).toBe(200);
+    expect(await readyResponse.json()).toMatchObject({ status: 'ready' });
+  });
+
   it('should return OpenAPI document on GET /openapi.json', async () => {
     const res = await app.request('/openapi.json');
     expect(res.status).toBe(200);

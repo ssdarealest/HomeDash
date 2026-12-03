@@ -10,3 +10,5 @@ export * from './finance-service';
 export * from './android-ingest-service';
 export * from './vault-break-glass-service';
 export * from './bot-notification-dispatcher';
+export * from './authorization';
+export * from './authorized-health-service';

@@ -30,7 +30,7 @@ export function blockCaregiverFromSensitiveModules(jwtSecret?: string): Middlewa
       const authHeader = c.req.header('Authorization');
       const token = authHeader?.startsWith('Bearer ')
         ? authHeader.substring(7).trim()
-        : c.req.query('token');
+        : undefined;
       if (token) {
         session = (await verifySessionJwt(token, jwtSecret)) || undefined;
         if (session) {
