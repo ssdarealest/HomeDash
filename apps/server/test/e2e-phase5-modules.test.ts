@@ -87,7 +87,7 @@ describe('Phase 5 Comprehensive End-to-End Functional Modules Integration', () =
     adminToken = await signSessionJwt({ userId: adminMemberId, householdId, role: 'admin' }, jwtSecret);
     seniorToken = await signSessionJwt({ userId: seniorMemberId, householdId, role: 'senior' }, jwtSecret);
     childToken = await signSessionJwt({ userId: childMemberId, householdId, role: 'teen_child' }, jwtSecret);
-    caregiverToken = await signSessionJwt({ userId: caregiverMemberId, householdId, role: 'caregiver_guest', patientMemberId: seniorMemberId }, jwtSecret);
+    caregiverToken = await signSessionJwt({ userId: caregiverMemberId, householdId, role: 'caregiver_guest', patientMemberId: seniorMemberId, caregiverActions: ['read'] }, jwtSecret);
   });
 
   it('allows scoped care and denies unscoped grocery, finance and vault access', async () => {

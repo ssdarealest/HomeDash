@@ -73,6 +73,12 @@ describe('Strict session claim validation', () => {
     ['excessive lifetime', { exp: now + 86400 }],
     ['invalid patient scope', { patientMemberId: 7 }],
     ['invalid caregiver flag', { isTemporaryCaregiver: 'false' }],
+    ['invalid member scope', { memberId: 'not-a-uuid' }],
+    ['invalid caregiver session ID', { grantId: '------------------------------------' }],
+    ['unknown caregiver action', { caregiverActions: ['read', 'manage-medication'] }],
+    ['duplicate caregiver actions', { caregiverActions: ['read', 'read'] }],
+    ['non-array caregiver actions', { caregiverActions: 'read' }],
+    ['simultaneous account and caregiver sessions', { accountSessionId: '11111111-1111-4111-8111-111111111111', grantId: 'grant' }],
   ])('rejects a correctly signed token with %s', async (_name, overrides) => {
     const token = await sign({ ...valid, ...overrides }, secret, 'HS256');
     expect(await verifySessionJwt(token, secret)).toBeNull();

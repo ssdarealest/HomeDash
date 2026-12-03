@@ -1,6 +1,6 @@
 import postgres from 'postgres';
 import type { SessionPayload } from './jwt';
-import type { UserRole } from '@homedash/protocol';
+import { CaregiverHealthActionsSchema, type CaregiverHealthAction, type UserRole } from '@homedash/protocol';
 
 type Db = postgres.Sql | postgres.TransactionSql;
 export interface StoredCredential {
@@ -13,6 +13,22 @@ export interface AccountSession {
 }
 export interface BootstrapIdentity {
   userId: string; fullName: string; householdName?: string; householdId?: string;
+}
+
+export interface CaregiverInvitationInput {
+  patientMemberId: string; caregiverName: string; ttlHours: number; allowedActions: CaregiverHealthAction[];
+}
+export interface CaregiverInvitation {
+  id: string; householdId: string; patientMemberId: string; caregiverName: string; allowedActions: CaregiverHealthAction[];
+  expiresAt: Date; createdAt: Date; consumedAt: Date | null; revokedAt: Date | null;
+}
+export interface CaregiverSession {
+  id: string; invitationId: string; userId: string; memberId: string; householdId: string;
+  patientMemberId: string; caregiverName: string; allowedActions: CaregiverHealthAction[]; expiresAt: Date;
+}
+function invitation(row: postgres.Row): CaregiverInvitation {
+  return { id: row.id, householdId: row.household_id, patientMemberId: row.patient_member_id, caregiverName: row.caregiver_name,
+    allowedActions: row.allowed_actions, expiresAt: row.expires_at, createdAt: row.created_at, consumedAt: row.consumed_at, revokedAt: row.revoked_at };
 }
 
 function credential(row: postgres.Row): StoredCredential {
@@ -118,9 +134,10 @@ export class PostgresIdentityRepository {
     return rows[0] ? session(rows[0]) : null;
   }
   async authorize(payload: SessionPayload): Promise<boolean> {
+    if (payload.role === 'caregiver_guest') return this.authorizeCaregiver(payload);
     if (!payload.accountSessionId) return false;
     const result = await this.lookupSession(this.sql, payload.accountSessionId);
-    return !!result && result.userId === payload.userId && result.householdId === payload.householdId && result.role === payload.role;
+    return !!result && result.userId === payload.userId && result.householdId === payload.householdId && result.role === payload.role && (!payload.memberId || result.memberId === payload.memberId);
   }
   async refresh(oldHash: string, newHash: string): Promise<AccountSession | null> {
     return this.sql.begin(async tx => {
@@ -135,7 +152,116 @@ export class PostgresIdentityRepository {
       WHERE id = ${id} AND user_id = ${userId} AND household_id = ${householdId} AND revoked_at IS NULL RETURNING id`;
     return rows.length === 1;
   }
+  private async currentAdmin(tx: Db, payload: SessionPayload): Promise<AccountSession | null> {
+    if (payload.role !== 'admin' || !payload.accountSessionId) return null;
+    const actor = await this.lookupSession(tx, payload.accountSessionId, null, true);
+    return actor && actor.userId === payload.userId && actor.householdId === payload.householdId && actor.role === 'admin' ? actor : null;
+  }
+  async inviteCaregiver(payload: SessionPayload, tokenHash: string, input: CaregiverInvitationInput): Promise<CaregiverInvitation | null> {
+    if (!CaregiverHealthActionsSchema.safeParse(input.allowedActions).success || !Number.isInteger(input.ttlHours) || input.ttlHours < 1 || input.ttlHours > 72) return null;
+    return this.sql.begin(async tx => {
+      const actor = await this.currentAdmin(tx, payload);
+      if (!actor) return null;
+      const [scope] = await tx`SELECT LEAST(clock_timestamp() + ${input.ttlHours}::integer * interval '1 hour',
+          COALESCE(p.valid_until, 'infinity'::timestamptz), COALESCE(a.valid_until, 'infinity'::timestamptz)) AS expires_at
+        FROM household_members p JOIN household_members a ON a.id = ${actor.memberId} AND a.household_id = p.household_id
+        WHERE p.id = ${input.patientMemberId} AND p.household_id = ${actor.householdId}
+        AND p.role != 'caregiver_guest' AND p.revoked_at IS NULL AND (p.valid_until IS NULL OR p.valid_until > clock_timestamp())
+        AND a.role = 'admin' AND a.revoked_at IS NULL AND (a.valid_until IS NULL OR a.valid_until > clock_timestamp())
+        FOR SHARE OF p, a`;
+      if (!scope) return null;
+      const [row] = await tx`INSERT INTO caregiver_invitations (token_hash,household_id,patient_member_id,inviter_member_id,caregiver_name,allowed_actions,expires_at)
+        VALUES (${tokenHash},${actor.householdId},${input.patientMemberId},${actor.memberId},${input.caregiverName},${tx.json(input.allowedActions)},${scope.expires_at}) RETURNING *`;
+      return invitation(row);
+    });
+  }
+  async listCaregiverInvitations(payload: SessionPayload): Promise<CaregiverInvitation[] | null> {
+    return this.sql.begin(async tx => {
+      const actor = await this.currentAdmin(tx, payload);
+      if (!actor) return null;
+      return (await tx`SELECT * FROM caregiver_invitations WHERE household_id = ${actor.householdId} ORDER BY created_at DESC, id DESC LIMIT 100`).map(invitation);
+    });
+  }
+  async consumeCaregiver(tokenHash: string, refreshHash: string): Promise<CaregiverSession | null> {
+    return this.sql.begin(async tx => {
+      const [row] = await tx`SELECT i.*, LEAST(i.expires_at, COALESCE(p.valid_until, 'infinity'::timestamptz), COALESCE(a.valid_until, 'infinity'::timestamptz)) AS effective_expires_at
+        FROM caregiver_invitations i
+        JOIN household_members p ON p.id = i.patient_member_id AND p.household_id = i.household_id
+        JOIN household_members a ON a.id = i.inviter_member_id AND a.household_id = i.household_id
+        WHERE i.token_hash = ${tokenHash} AND i.consumed_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > clock_timestamp()
+        AND p.revoked_at IS NULL AND p.role != 'caregiver_guest' AND (p.valid_until IS NULL OR p.valid_until > clock_timestamp())
+        AND a.revoked_at IS NULL AND a.role = 'admin' AND (a.valid_until IS NULL OR a.valid_until > clock_timestamp())
+        FOR UPDATE OF i`;
+      if (!row || !CaregiverHealthActionsSchema.safeParse(row.allowed_actions).success) return null;
+      const [person] = await tx`INSERT INTO users (full_name) VALUES (${row.caregiver_name}) RETURNING id`;
+      const [member] = await tx`INSERT INTO household_members (household_id,user_id,role,valid_until)
+        VALUES (${row.household_id},${person.id},'caregiver_guest',${row.effective_expires_at}) RETURNING id`;
+      const [grant] = await tx`INSERT INTO caregiver_sessions (invitation_id,user_id,member_id,household_id,refresh_hash,expires_at)
+        VALUES (${row.id},${person.id},${member.id},${row.household_id},${refreshHash},${row.effective_expires_at}) RETURNING id`;
+      await tx`UPDATE caregiver_invitations SET consumed_at = clock_timestamp() WHERE id = ${row.id}`;
+      return this.lookupCaregiverSession(tx, grant.id);
+    });
+  }
+  private async lookupCaregiverSession(tx: Db, id: string | null = null, refreshHash: string | null = null, lock = false): Promise<CaregiverSession | null> {
+    const [row] = await tx`SELECT g.*, i.patient_member_id, i.caregiver_name, i.allowed_actions,
+        LEAST(g.expires_at, i.expires_at, COALESCE(p.valid_until, 'infinity'::timestamptz),
+          COALESCE(a.valid_until, 'infinity'::timestamptz), COALESCE(m.valid_until, 'infinity'::timestamptz)) AS effective_expires_at
+      FROM caregiver_sessions g
+      JOIN caregiver_invitations i ON i.id = g.invitation_id AND i.household_id = g.household_id
+      JOIN household_members p ON p.id = i.patient_member_id AND p.household_id = g.household_id
+      JOIN household_members a ON a.id = i.inviter_member_id AND a.household_id = g.household_id
+      JOIN household_members m ON m.id = g.member_id AND m.user_id = g.user_id AND m.household_id = g.household_id
+      WHERE (g.id = ${id} OR g.refresh_hash = ${refreshHash})
+      AND g.revoked_at IS NULL AND g.expires_at > clock_timestamp()
+      AND i.revoked_at IS NULL AND i.consumed_at IS NOT NULL AND i.expires_at > clock_timestamp()
+      AND p.revoked_at IS NULL AND p.role != 'caregiver_guest' AND (p.valid_until IS NULL OR p.valid_until > clock_timestamp())
+      AND a.revoked_at IS NULL AND a.role = 'admin' AND (a.valid_until IS NULL OR a.valid_until > clock_timestamp())
+      AND m.revoked_at IS NULL AND m.role = 'caregiver_guest' AND (m.valid_until IS NULL OR m.valid_until > clock_timestamp())
+      ${lock ? tx`FOR UPDATE OF g` : tx``}`;
+    if (!row || !CaregiverHealthActionsSchema.safeParse(row.allowed_actions).success) return null;
+    return { id: row.id, invitationId: row.invitation_id, userId: row.user_id, memberId: row.member_id,
+      householdId: row.household_id, patientMemberId: row.patient_member_id, caregiverName: row.caregiver_name,
+      allowedActions: row.allowed_actions, expiresAt: row.effective_expires_at };
+  }
+  async authorizeCaregiver(payload: SessionPayload): Promise<boolean> {
+    if (payload.role !== 'caregiver_guest' || !payload.grantId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.grantId)) return false;
+    const result = await this.lookupCaregiverSession(this.sql, payload.grantId);
+    return !!result && result.userId === payload.userId && result.memberId === payload.memberId && result.householdId === payload.householdId &&
+      result.patientMemberId === payload.patientMemberId && !!payload.caregiverActions && result.allowedActions.length === payload.caregiverActions.length &&
+      result.allowedActions.every(action => payload.caregiverActions!.includes(action));
+  }
+  async refreshCaregiver(oldHash: string, newHash: string): Promise<CaregiverSession | null> {
+    return this.sql.begin(async tx => {
+      const result = await this.lookupCaregiverSession(tx, null, oldHash, true);
+      if (!result) return null;
+      const rows = await tx`UPDATE caregiver_sessions SET refresh_hash = ${newHash}, last_used_at = clock_timestamp()
+        WHERE id = ${result.id} AND refresh_hash = ${oldHash} RETURNING id`;
+      return rows.length === 1 ? result : null;
+    });
+  }
+  async revokeCaregiverSession(payload: SessionPayload): Promise<boolean> {
+    if (payload.role !== 'caregiver_guest' || !payload.grantId || !payload.memberId) return false;
+    return this.sql.begin(async tx => {
+      const rows = await tx`UPDATE caregiver_sessions SET revoked_at = COALESCE(revoked_at,clock_timestamp())
+        WHERE id = ${payload.grantId!} AND user_id = ${payload.userId} AND household_id = ${payload.householdId} AND member_id = ${payload.memberId!} RETURNING member_id`;
+      if (!rows[0]) return false;
+      await tx`UPDATE household_members SET revoked_at = COALESCE(revoked_at,clock_timestamp()) WHERE id = ${rows[0].member_id}`;
+      return true;
+    });
+  }
+  async revokeCaregiverInvitation(payload: SessionPayload, id: string): Promise<boolean> {
+    return this.sql.begin(async tx => {
+      const actor = await this.currentAdmin(tx, payload);
+      if (!actor) return false;
+      const rows = await tx`UPDATE caregiver_invitations SET revoked_at = COALESCE(revoked_at,clock_timestamp())
+        WHERE id = ${id} AND household_id = ${actor.householdId} RETURNING id`;
+      if (!rows[0]) return false;
+      const grants = await tx`UPDATE caregiver_sessions SET revoked_at = COALESCE(revoked_at,clock_timestamp()) WHERE invitation_id = ${id} RETURNING member_id`;
+      for (const grant of grants) await tx`UPDATE household_members SET revoked_at = COALESCE(revoked_at,clock_timestamp()) WHERE id = ${grant.member_id}`;
+      return true;
+    });
+  }
 }
 
 export type IdentityRepository = Pick<PostgresIdentityRepository,
-  'canBootstrap' | 'account' | 'findCredential' | 'credentials' | 'bootstrap' | 'registerCredential' | 'login' | 'authorize' | 'refresh' | 'revokeSession'>;
+  'canBootstrap' | 'account' | 'findCredential' | 'credentials' | 'bootstrap' | 'registerCredential' | 'login' | 'authorize' | 'refresh' | 'revokeSession' | 'inviteCaregiver' | 'listCaregiverInvitations' | 'consumeCaregiver' | 'authorizeCaregiver' | 'refreshCaregiver' | 'revokeCaregiverSession' | 'revokeCaregiverInvitation'>;

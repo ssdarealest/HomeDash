@@ -71,6 +71,37 @@ describe.skipIf(!url)('migration advisory lock (PostgreSQL)', () => {
     }
   }, 30_000);
 
+  it('preserves existing passkey credentials and sessions when adding caregiver persistence', async () => {
+    const database = `hd_auth_upgrade_${crypto.randomUUID().replaceAll('-', '')}`;
+    await sql.unsafe(`CREATE DATABASE ${database}`);
+    const upgradedUrl = new URL(url!); upgradedUrl.pathname = `/${database}`;
+    const target = postgres(upgradedUrl.toString(), { max: 1 });
+    try {
+      const prior = join(directory, 'prior-auth'); mkdirSync(join(prior, 'meta'), { recursive: true });
+      const source = join(__dirname, '../drizzle');
+      const journal = JSON.parse(readFileSync(join(source, 'meta/_journal.json'), 'utf8'));
+      journal.entries = journal.entries.slice(0, -1);
+      writeFileSync(join(prior, 'meta/_journal.json'), JSON.stringify(journal));
+      for (const entry of journal.entries) copyFileSync(join(source, `${entry.tag}.sql`), join(prior, `${entry.tag}.sql`));
+      await runMigrations(upgradedUrl.toString(), { migrationsFolder: prior });
+      const [home] = await target`INSERT INTO households (name) VALUES ('Preserved passkey home') RETURNING id`;
+      const [person] = await target`INSERT INTO users (full_name) VALUES ('Preserved account') RETURNING id`;
+      const [member] = await target`INSERT INTO household_members (household_id,user_id,role) VALUES (${home.id},${person.id},'admin') RETURNING id`;
+      await target`INSERT INTO auth_credentials (id,user_id,public_key,counter,device_type,backed_up) VALUES ('preserved-key',${person.id},'public-fixture',17,'singleDevice',false)`;
+      const [session] = await target`INSERT INTO auth_sessions (user_id,household_id,member_id,credential_id,refresh_hash,expires_at)
+        VALUES (${person.id},${home.id},${member.id},'preserved-key',${'a'.repeat(64)},now()+interval '1 hour') RETURNING id`;
+      await runMigrations(upgradedUrl.toString());
+      expect((await target`SELECT id,user_id,household_id,refresh_hash FROM auth_sessions`)[0]).toMatchObject({ id: session.id, user_id: person.id, household_id: home.id, refresh_hash: 'a'.repeat(64) });
+      expect(Number((await target`SELECT counter FROM auth_credentials WHERE id='preserved-key'`)[0].counter)).toBe(17);
+      await target`INSERT INTO caregiver_invitations (token_hash,household_id,patient_member_id,inviter_member_id,caregiver_name,expires_at)
+        VALUES (${'b'.repeat(64)},${home.id},${member.id},${member.id},'New caregiver',now()+interval '1 hour')`;
+      await runMigrations(upgradedUrl.toString());
+      expect((await target`SELECT count(*)::int AS count FROM caregiver_invitations`)[0].count).toBe(1);
+    } finally {
+      await target.end(); await sql.unsafe(`DROP DATABASE ${database}`);
+    }
+  }, 30_000);
+
   it('serializes two concurrent startup callers through the policy transaction', async () => {
     await Promise.all([runMigrations(url!, options), runMigrations(url!, options)]);
     const rows = await sql.unsafe(`SELECT attempt FROM ${table} ORDER BY attempt`);

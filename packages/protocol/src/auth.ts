@@ -27,3 +27,8 @@ export const HouseholdMemberSchema = z.object({
   updatedAt: z.string().datetime(),
 });
 export type HouseholdMember = z.infer<typeof HouseholdMemberSchema>;
+
+export const CaregiverHealthActionSchema = z.enum(['read', 'record-dose', 'record-vitals']);
+export type CaregiverHealthAction = z.infer<typeof CaregiverHealthActionSchema>;
+export const CaregiverHealthActionsSchema = z.array(CaregiverHealthActionSchema).min(1).max(3)
+  .refine(actions => new Set(actions).size === actions.length && actions.includes('read'), 'Unique actions including read are required');

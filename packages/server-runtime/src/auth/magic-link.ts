@@ -47,6 +47,7 @@ async function computeHmacSha256(data: string, secret: string): Promise<string> 
     .replace(/\//g, '_');
 }
 
+/** @deprecated Legacy HMAC format; HTTP issuance/consumption uses persisted opaque tokens. */
 export async function generateCaregiverMagicToken(
   opts: CaregiverTokenOptions,
   secret: string
@@ -72,6 +73,7 @@ export async function generateCaregiverMagicToken(
   return `${dataToSign}.${signature}`;
 }
 
+/** @deprecated Verifies only the legacy format; this never authorizes HTTP access. */
 export async function verifyCaregiverMagicToken(
   token: string,
   secret: string

@@ -26,7 +26,7 @@ describe('Caregiver action and patient authorization', () => {
   beforeEach(async () => {
     service = new HealthService();
     app = createApp({ jwtSecret, healthService: service });
-    caregiver = await signSessionJwt({ userId, householdId, role: 'caregiver_guest', patientMemberId: patient }, jwtSecret);
+    caregiver = await signSessionJwt({ userId, householdId, role: 'caregiver_guest', patientMemberId: patient, caregiverActions: ['read', 'record-dose', 'record-vitals'] }, jwtSecret);
     admin = await signSessionJwt({ userId, householdId, role: 'admin' }, jwtSecret);
     medications = []; shifts = [];
     for (const [hId, memberId] of [[householdId, patient], [householdId, otherPatient], [foreignHouseholdId, patient]]) {

@@ -46,5 +46,6 @@ export const householdMembers = pgTable(
   (t) => [
     unique('unique_household_user').on(t.householdId, t.userId),
     unique('household_member_identity_scope').on(t.id, t.userId, t.householdId),
+    unique('household_member_household_scope').on(t.id, t.householdId),
   ]
 );

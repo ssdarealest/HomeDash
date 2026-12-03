@@ -19,7 +19,8 @@ export class AccessDeniedError extends Error {
 
 export function canAccessHealth(session: SessionPayload, action: HealthAction, resource: HealthResource): boolean {
   if (session.householdId !== resource.householdId || !healthActions[session.role]?.includes(action)) return false;
-  return session.role !== 'caregiver_guest' || !!session.patientMemberId && session.patientMemberId === resource.patientMemberId;
+  return session.role !== 'caregiver_guest' || !!session.patientMemberId && session.patientMemberId === resource.patientMemberId &&
+    !!session.caregiverActions?.some(granted => granted === action);
 }
 
 export function assertHealthAccess(session: SessionPayload, action: HealthAction, resource: HealthResource): void {

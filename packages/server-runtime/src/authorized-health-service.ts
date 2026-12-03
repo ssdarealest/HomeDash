@@ -38,13 +38,13 @@ export class AuthorizedHealthService {
     const medication = await this.service.getMedication(id);
     if (!medication) return null;
     this.authorize('record-dose', medication.householdId, medication.patientMemberId);
-    return this.service.takeMedication(id, this.session.userId, input);
+    return this.service.takeMedication(id, this.session.memberId ?? this.session.userId, input);
   }
   async snoozeMedication(id: string, minutes: number) {
     const medication = await this.service.getMedication(id);
     if (!medication) return null;
     this.authorize('record-dose', medication.householdId, medication.patientMemberId);
-    return this.service.snoozeMedication(id, this.session.userId, minutes);
+    return this.service.snoozeMedication(id, this.session.memberId ?? this.session.userId, minutes);
   }
   async getShifts(patient?: string) {
     return this.service.getShifts(this.session.householdId, this.patientScope(patient));

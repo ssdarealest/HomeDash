@@ -71,7 +71,7 @@ export class PasskeyService {
     const deadline = Math.floor(value.expiresAt.getTime() / 1000);
     const remaining = deadline - Math.floor(Date.now() / 1000);
     if (remaining <= 0) return null;
-    const sessionToken = await signSessionJwt({ userId: value.userId, householdId: value.householdId, role: value.role, accountSessionId: value.id }, this.options.jwtSecret, Math.min(900, remaining), deadline);
+    const sessionToken = await signSessionJwt({ userId: value.userId, householdId: value.householdId, role: value.role, accountSessionId: value.id, memberId: value.memberId }, this.options.jwtSecret, Math.min(900, remaining), deadline);
     const payload = JSON.parse(Buffer.from(sessionToken.split('.')[1], 'base64url').toString());
     return { sessionToken, refreshToken, expiresAt: new Date(payload.exp * 1000).toISOString(),
       refreshExpiresAt: value.expiresAt.toISOString(), userId: value.userId, householdId: value.householdId, role: value.role };

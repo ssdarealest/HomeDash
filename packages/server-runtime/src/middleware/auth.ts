@@ -6,11 +6,10 @@ export type SessionAuthority = (session: SessionPayload) => Promise<boolean>;
 
 export async function isSessionActive(session: SessionPayload, cache?: CacheClient, authority?: SessionAuthority): Promise<boolean> {
   if (!session.exp || session.exp * 1000 <= Date.now()) return false;
-  if (session.accountSessionId && !authority) return false;
+  if ((session.accountSessionId || session.grantId) && !authority) return false;
   if (authority && !await authority(session)) return false;
-  if (!cache) return !session.grantId && session.exp * 1000 > Date.now();
+  if (!cache) return session.exp * 1000 > Date.now();
   if (await cache.get(`revoked:session:${session.jti}`)) return false;
-  if (session.grantId && !await cache.get(`auth:grant:${session.grantId}`)) return false;
   return session.exp * 1000 > Date.now();
 }
 

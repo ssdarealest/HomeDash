@@ -1,196 +1,95 @@
 import { createPasskeyRouter } from './passkeys';
-import { createHash, randomBytes } from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { zValidator } from '@hono/zod-validator';
+import { CaregiverHealthActionsSchema } from '@homedash/protocol';
 import {
-  authMiddleware,
-  requireRole,
-  signSessionJwt,
-  verifySessionJwt,
-  generateCaregiverMagicToken,
-  verifyCaregiverMagicToken,
-  InMemoryCacheClient,
-  type CacheClient,
-  type SessionPayload,
-  type PasskeyService,
-  type IdentityRepository,
+  authMiddleware, requireRole, InMemoryCacheClient,
+  type CacheClient, type SessionPayload, type PasskeyService, type CaregiverService, type IdentityRepository,
 } from '@homedash/server-runtime';
 
 export interface AuthRouterOptions {
   jwtSecret: string;
   passkeyService?: PasskeyService;
+  caregiverService?: CaregiverService;
   identityRepository?: IdentityRepository;
-  magicLinkSecret?: string;
   rpId?: string;
   rpName?: string;
   baseUrl?: string;
   cache?: CacheClient;
 }
-
 const CaregiverInviteSchema = z.object({
-  patientMemberId: z.string().uuid(),
-  caregiverName: z.string().min(1).max(100),
+  patientMemberId: z.string().uuid(), caregiverName: z.string().trim().min(1).max(100),
   ttlHours: z.number().int().min(1).max(72).default(8),
+  allowedActions: CaregiverHealthActionsSchema.default(['read']),
 });
-
-const CaregiverConsumeSchema = z.object({
-  token: z.string().min(10),
-});
-
-const RefreshSchema = z.object({ refreshToken: z.string().regex(/^[a-f0-9]{64}$/) });
-const CaregiverGrantSchema = z.object({
-  userId: z.string().min(1), householdId: z.string().min(1), patientMemberId: z.string().min(1),
-  caregiverName: z.string().min(1), expiresAt: z.number().int().positive(),
-});
-type CaregiverGrant = z.infer<typeof CaregiverGrantSchema>;
-const tokenDigest = (token: string) => createHash('sha256').update(token).digest('hex');
+const OpaqueTokenSchema = z.string().regex(/^[a-f0-9]{64}$/);
+const ConsumeSchema = z.object({ token: OpaqueTokenSchema });
+const RefreshSchema = z.object({ refreshToken: OpaqueTokenSchema });
+const InvitationIdSchema = z.object({ id: z.string().uuid() });
 
 export function createAuthRouter(opts: AuthRouterOptions) {
   const router = new Hono();
-  const magicSecret = opts.magicLinkSecret || opts.jwtSecret;
-  const baseUrl = opts.baseUrl || 'http://localhost:3000';
-  const cache = opts.cache || new InMemoryCacheClient();
-
-  async function issueCaregiverSession(grantId: string, grant: CaregiverGrant) {
-    const remaining = Math.floor((grant.expiresAt - Date.now()) / 1000);
-    if (remaining <= 0) return null;
-    const sessionToken = await signSessionJwt({
-      userId: grant.userId, householdId: grant.householdId, role: 'caregiver_guest',
-      isTemporaryCaregiver: true, patientMemberId: grant.patientMemberId, grantId,
-    }, opts.jwtSecret, Math.min(remaining, 900), Math.floor(grant.expiresAt / 1000));
-    const refreshToken = randomBytes(32).toString('hex');
-    await cache.set(`auth:refresh:${tokenDigest(refreshToken)}`, grantId, Math.ceil((grant.expiresAt - Date.now()) / 1000));
-    const session = await verifySessionJwt(sessionToken, opts.jwtSecret);
-    if (!session) return null;
-    return {
-      sessionToken, refreshToken, refreshExpiresAt: new Date(grant.expiresAt).toISOString(),
-      role: 'caregiver_guest', householdId: grant.householdId, patientMemberId: grant.patientMemberId,
-      caregiverName: grant.caregiverName, expiresAt: new Date(session.exp! * 1000).toISOString(),
-    };
-  }
+  const cache = opts.cache ?? new InMemoryCacheClient();
+  const activeSession = authMiddleware(opts.jwtSecret, cache);
+  router.use('*', async (c, next) => { c.header('Cache-Control', 'no-store'); await next(); });
 
   router.post('/refresh', zValidator('json', RefreshSchema, (result, c) => {
     if (!result.success) return c.json({ error: 'Invalid or expired session' }, 401);
-  }), async (c) => {
-    const digest = tokenDigest(c.req.valid('json').refreshToken);
-    const grantId = await cache.get(`auth:refresh:${digest}`);
-    if (!grantId) {
-      const session = await opts.passkeyService?.refresh(c.req.valid('json').refreshToken);
-      return session ? c.json(session) : c.json({ error: 'Invalid or expired session' }, 401);
-    }
-    const raw = await cache.get(`auth:grant:${grantId}`);
-    let grant: CaregiverGrant | undefined;
-    try {
-      const result = CaregiverGrantSchema.safeParse(JSON.parse(raw ?? 'null'));
-      if (result.success) grant = result.data;
-    } catch { /* Malformed or missing cached grants fail closed. */ }
-    const remaining = grant ? Math.floor((grant.expiresAt - Date.now()) / 1000) : 0;
-    if (!grant || remaining <= 0 || !await cache.setIfAbsent(`revoked:refresh:${digest}`, '1', Math.ceil((grant.expiresAt - Date.now()) / 1000))) {
-      return c.json({ error: 'Invalid or expired session' }, 401);
-    }
-    await cache.del(`auth:refresh:${digest}`);
-    const session = await issueCaregiverSession(grantId, grant);
-    if (!session) return c.json({ error: 'Invalid or expired session' }, 401);
-    return c.json(session);
+  }), async c => {
+    const token = c.req.valid('json').refreshToken;
+    const session = await opts.caregiverService?.refresh(token) ?? await opts.passkeyService?.refresh(token);
+    return session ? c.json(session) : c.json({ error: 'Invalid or expired session' }, 401);
   });
 
-  // 1. Generate Caregiver Magic Link (Admin only)
-  router.post(
-    '/caregiver/invite',
-    authMiddleware(opts.jwtSecret, cache),
-    requireRole(['admin']),
+  router.post('/caregiver/invite', activeSession, requireRole(['admin']),
     zValidator('json', CaregiverInviteSchema, (result, c) => {
-      if (!result.success) {
-        return c.json({ error: 'Validation failed', issues: result.error.issues }, 400);
-      }
-    }),
-    async (c) => {
-      const session = c.get('session' as any) as SessionPayload;
-      const { patientMemberId, caregiverName, ttlHours } = c.req.valid('json');
+      if (!result.success) return c.json({ error: 'Validation failed', issues: result.error.issues }, 400);
+    }), async c => {
+      if (!opts.caregiverService) return c.json({ error: 'Authentication unavailable' }, 503);
+      const invitation = await opts.caregiverService.invite(c.get('session' as any) as SessionPayload, c.req.valid('json'));
+      if (!invitation) return c.json({ error: 'Forbidden: invitation scope is not available' }, 403);
+      return c.json({ ...invitation, inviteUrl: `${opts.baseUrl ?? 'http://localhost:3000'}/invite/caregiver?token=${encodeURIComponent(invitation.token)}` });
+    });
 
-      const token = await generateCaregiverMagicToken(
-        {
-          householdId: session.householdId,
-          patientMemberId,
-          caregiverName,
-          ttlHours,
-        },
-        magicSecret
-      );
+  router.post('/caregiver/consume', zValidator('json', ConsumeSchema, (result, c) => {
+    if (!result.success) return c.json({ error: 'Invalid or expired invitation' }, 401);
+  }), async c => {
+    if (!opts.caregiverService) return c.json({ error: 'Authentication unavailable' }, 503);
+    const session = await opts.caregiverService.consume(c.req.valid('json').token);
+    return session ? c.json(session) : c.json({ error: 'Invalid or expired invitation' }, 401);
+  });
 
-      const expiresAt = new Date(Date.now() + ttlHours * 3600 * 1000).toISOString();
-      const inviteUrl = `${baseUrl}/invite/caregiver?token=${encodeURIComponent(token)}`;
+  router.get('/caregiver/invitations', activeSession, requireRole(['admin']), async c => {
+    if (!opts.identityRepository) return c.json({ error: 'Authentication unavailable' }, 503);
+    const invitations = await opts.identityRepository.listCaregiverInvitations(c.get('session' as any) as SessionPayload);
+    return invitations ? c.json(invitations) : c.json({ error: 'Invalid or expired session' }, 401);
+  });
 
-      return c.json({
-        token,
-        inviteUrl,
-        expiresAt,
-        caregiverName,
-        patientMemberId,
-      });
-    }
-  );
+  router.post('/caregiver/invitations/:id/revoke', activeSession, requireRole(['admin']),
+    zValidator('param', InvitationIdSchema, (result, c) => {
+      if (!result.success) return c.json({ error: 'Invitation not found' }, 404);
+    }), async c => {
+      if (!opts.identityRepository) return c.json({ error: 'Authentication unavailable' }, 503);
+      const revoked = await opts.identityRepository.revokeCaregiverInvitation(c.get('session' as any) as SessionPayload, c.req.valid('param').id);
+      return revoked ? c.body(null, 204) : c.json({ error: 'Invitation not found' }, 404);
+    });
 
-  // 2. Consume Caregiver Magic Link with Replay Protection
-  router.post(
-    '/caregiver/consume',
-    zValidator('json', CaregiverConsumeSchema, (result, c) => {
-      if (!result.success) {
-        return c.json({ error: 'Validation failed', issues: result.error.issues }, 400);
-      }
-    }),
-    async (c) => {
-      const { token } = c.req.valid('json');
-
-      const claims = await verifyCaregiverMagicToken(token, magicSecret);
-      if (!claims) {
-        return c.json({ error: 'Invalid or expired invitation' }, 401);
-      }
-      const now = Date.now();
-      const remainingSeconds = Math.floor((claims.expiresAt - now) / 1000);
-      if (remainingSeconds <= 0) {
-        return c.json({ error: 'Invalid or expired invitation' }, 401);
-      }
-      // Atomic across replicas. Cache keys contain no reusable credential.
-      const digest = createHash('sha256').update(token).digest('hex');
-      const reserved = await cache.setIfAbsent(`revoked:magic:${digest}`, '1', Math.ceil((claims.expiresAt - now) / 1000));
-      if (!reserved) {
-        return c.json({ error: 'Invalid or expired invitation' }, 401);
-      }
-
-      const grantId = crypto.randomUUID();
-      const grant: CaregiverGrant = { ...claims, userId: crypto.randomUUID() };
-      await cache.set(`auth:grant:${grantId}`, JSON.stringify(grant), Math.ceil((claims.expiresAt - now) / 1000));
-      const session = await issueCaregiverSession(grantId, grant);
-      if (!session) return c.json({ error: 'Invalid or expired invitation' }, 401);
-      return c.json(session);
-    }
-  );
-
-  router.post('/logout', authMiddleware(opts.jwtSecret, cache), async (c) => {
+  router.post('/logout', activeSession, async c => {
     const session = c.get('session' as any) as SessionPayload;
     if (session.accountSessionId) await opts.identityRepository?.revokeSession(session.accountSessionId, session.userId, session.householdId);
-    if (session.grantId) await cache.del(`auth:grant:${session.grantId}`);
+    if (session.grantId) await opts.identityRepository?.revokeCaregiverSession(session);
     const remaining = session.exp! - Math.floor(Date.now() / 1000);
     if (remaining > 0) await cache.set(`revoked:session:${session.jti}`, '1', remaining);
     return c.body(null, 204);
   });
 
-  // 3. Current Authenticated Profile / Session Check
-  router.get('/me', authMiddleware(opts.jwtSecret, cache), async (c) => {
+  router.get('/me', activeSession, c => {
     const session = c.get('session' as any) as SessionPayload;
-    return c.json({
-      userId: session.userId,
-      householdId: session.householdId,
-      role: session.role,
-      isTemporaryCaregiver: session.isTemporaryCaregiver ?? false,
-      patientMemberId: session.patientMemberId ?? null,
-      expiresAt: session.exp ? new Date(session.exp * 1000).toISOString() : null,
-    });
+    return c.json({ userId: session.userId, memberId: session.memberId ?? null, householdId: session.householdId, role: session.role,
+      isTemporaryCaregiver: session.isTemporaryCaregiver ?? false, patientMemberId: session.patientMemberId ?? null,
+      allowedActions: session.caregiverActions ?? null, expiresAt: session.exp ? new Date(session.exp * 1000).toISOString() : null });
   });
-
   router.route('/passkey', createPasskeyRouter({ service: opts.passkeyService, jwtSecret: opts.jwtSecret, cache }));
-
   return router;
 }

@@ -1,5 +1,5 @@
 import { sign, verify } from 'hono/jwt';
-import type { UserRole } from '@homedash/protocol';
+import { CaregiverHealthActionsSchema, type CaregiverHealthAction, type UserRole } from '@homedash/protocol';
 
 export interface SessionPayload {
   userId: string;
@@ -9,6 +9,8 @@ export interface SessionPayload {
   patientMemberId?: string;
   grantId?: string;
   accountSessionId?: string;
+  memberId?: string;
+  caregiverActions?: CaregiverHealthAction[];
   iss?: string;
   aud?: string;
   sub?: string;
@@ -79,7 +81,10 @@ export async function verifySessionJwt(
       payload.exp! <= now || payload.iat! > now ||
       payload.exp! <= payload.iat! || payload.exp! - payload.iat! > 3600 ||
       (payload.accountSessionId !== undefined && (typeof payload.accountSessionId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.accountSessionId))) ||
-      (payload.grantId !== undefined && !nonempty(payload.grantId)) ||
+      (payload.memberId !== undefined && (typeof payload.memberId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.memberId))) ||
+      (payload.accountSessionId !== undefined && payload.grantId !== undefined) ||
+      (payload.caregiverActions !== undefined && !CaregiverHealthActionsSchema.safeParse(payload.caregiverActions).success) ||
+      (payload.grantId !== undefined && (typeof payload.grantId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.grantId))) ||
       (payload.patientMemberId !== undefined && !nonempty(payload.patientMemberId)) ||
       (payload.isTemporaryCaregiver !== undefined && typeof payload.isTemporaryCaregiver !== 'boolean')
     ) {

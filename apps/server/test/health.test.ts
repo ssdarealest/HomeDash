@@ -30,6 +30,7 @@ describe('Health Service, Escalation Worker & Routes (Phase 5 Task 3)', () => {
         userId: 'caregiver-user-id',
         householdId,
         patientMemberId,
+        caregiverActions: ['read', 'record-dose'],
         role: 'caregiver_guest',
       },
       jwtSecret

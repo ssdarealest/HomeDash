@@ -139,6 +139,7 @@ jobs:
         run: |
           pnpm --filter @homedash/server-schema test:integration
           pnpm --filter @homedash/server test:passkeys
+          pnpm --filter @homedash/server test:caregivers
 
   valkey-integration:
     name: Valkey integration

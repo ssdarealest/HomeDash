@@ -64,6 +64,7 @@ describe.skipIf(!databaseUrl)('Persisted passkey authentication', () => {
     const { session, claims } = await bootstrap();
     expect(claims.role).toBe('admin');
     expect(claims.accountSessionId).toEqual(expect.any(String));
+    expect(claims.memberId).toBe((await sql`SELECT id FROM household_members WHERE user_id = ${claims.userId}`)[0].id);
     expect((await sql`SELECT full_name FROM users`).map(row => row.full_name)).toEqual(['Owner']);
     expect((await sql`SELECT role FROM household_members`).map(row => row.role)).toEqual(['admin']);
     expect((await sql`SELECT count(*)::int AS count FROM auth_credentials`)[0].count).toBe(1);
