@@ -136,7 +136,9 @@ jobs:
       - name: Exercise PostgreSQL connectivity
         env:
           DATABASE_URL: postgres://homedash:homedash_secret_password@localhost:5432/homedash
-        run: pnpm --filter @homedash/server-schema test:integration
+        run: |
+          pnpm --filter @homedash/server-schema test:integration
+          pnpm --filter @homedash/server test:passkeys
 
   valkey-integration:
     name: Valkey integration

@@ -1,3 +1,4 @@
+import { createPasskeyRouter } from './passkeys';
 import { createHash, randomBytes } from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -12,10 +13,14 @@ import {
   InMemoryCacheClient,
   type CacheClient,
   type SessionPayload,
+  type PasskeyService,
+  type IdentityRepository,
 } from '@homedash/server-runtime';
 
 export interface AuthRouterOptions {
   jwtSecret: string;
+  passkeyService?: PasskeyService;
+  identityRepository?: IdentityRepository;
   magicLinkSecret?: string;
   rpId?: string;
   rpName?: string;
@@ -33,11 +38,6 @@ const CaregiverConsumeSchema = z.object({
   token: z.string().min(10),
 });
 
-const PasskeyRegisterOptionsSchema = z.object({
-  username: z.string().min(3),
-  displayName: z.string().min(1),
-});
-
 const RefreshSchema = z.object({ refreshToken: z.string().regex(/^[a-f0-9]{64}$/) });
 const CaregiverGrantSchema = z.object({
   userId: z.string().min(1), householdId: z.string().min(1), patientMemberId: z.string().min(1),
@@ -49,8 +49,6 @@ const tokenDigest = (token: string) => createHash('sha256').update(token).digest
 export function createAuthRouter(opts: AuthRouterOptions) {
   const router = new Hono();
   const magicSecret = opts.magicLinkSecret || opts.jwtSecret;
-  const rpId = opts.rpId || 'localhost';
-  const rpName = opts.rpName || 'HomeDash Family OS';
   const baseUrl = opts.baseUrl || 'http://localhost:3000';
   const cache = opts.cache || new InMemoryCacheClient();
 
@@ -77,7 +75,10 @@ export function createAuthRouter(opts: AuthRouterOptions) {
   }), async (c) => {
     const digest = tokenDigest(c.req.valid('json').refreshToken);
     const grantId = await cache.get(`auth:refresh:${digest}`);
-    if (!grantId) return c.json({ error: 'Invalid or expired session' }, 401);
+    if (!grantId) {
+      const session = await opts.passkeyService?.refresh(c.req.valid('json').refreshToken);
+      return session ? c.json(session) : c.json({ error: 'Invalid or expired session' }, 401);
+    }
     const raw = await cache.get(`auth:grant:${grantId}`);
     let grant: CaregiverGrant | undefined;
     try {
@@ -169,6 +170,7 @@ export function createAuthRouter(opts: AuthRouterOptions) {
 
   router.post('/logout', authMiddleware(opts.jwtSecret, cache), async (c) => {
     const session = c.get('session' as any) as SessionPayload;
+    if (session.accountSessionId) await opts.identityRepository?.revokeSession(session.accountSessionId, session.userId, session.householdId);
     if (session.grantId) await cache.del(`auth:grant:${session.grantId}`);
     const remaining = session.exp! - Math.floor(Date.now() / 1000);
     if (remaining > 0) await cache.set(`revoked:session:${session.jti}`, '1', remaining);
@@ -188,68 +190,7 @@ export function createAuthRouter(opts: AuthRouterOptions) {
     });
   });
 
-  // 4. WebAuthn Passkey Registration Options (Stores challenge with 5-min TTL)
-  router.post(
-    '/passkey/register/options',
-    authMiddleware(opts.jwtSecret, cache),
-    zValidator('json', PasskeyRegisterOptionsSchema, (result, c) => {
-      if (!result.success) {
-        return c.json({ error: 'Validation failed', issues: result.error.issues }, 400);
-      }
-    }),
-    async (c) => {
-      const session = c.get('session' as any) as SessionPayload;
-      const { username, displayName } = c.req.valid('json');
-      const randomChallenge = Buffer.from(crypto.getRandomValues(new Uint8Array(32)))
-        .toString('base64')
-        .replace(/=/g, '')
-        .replace(/\+/g, '-')
-        .replace(/\//g, '_');
-
-      // Persist challenge with 5-minute TTL to prevent replay
-      await cache.set(`passkey:register:${session.householdId}:${session.userId}:${session.jti}`, randomChallenge, 300);
-
-      const userIdBase64 = Buffer.from(session.userId).toString('base64url');
-
-      return c.json({
-        challenge: randomChallenge,
-        rp: {
-          name: rpName,
-          id: rpId,
-        },
-        user: {
-          id: userIdBase64,
-          name: username,
-          displayName,
-        },
-        pubKeyCredParams: [
-          { alg: -7, type: 'public-key' }, // ES256
-          { alg: -257, type: 'public-key' }, // RS256
-        ],
-        timeout: 60000,
-        attestation: 'none',
-      });
-    }
-  );
-
-  // 5. WebAuthn Passkey Login Options (Stores challenge with 5-min TTL)
-  router.post('/passkey/login/options', async (c) => {
-    const randomChallenge = Buffer.from(crypto.getRandomValues(new Uint8Array(32)))
-      .toString('base64')
-      .replace(/=/g, '')
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_');
-
-    // Persist login challenge with 5-minute TTL
-    await cache.set(`passkey:challenge:anon:${randomChallenge}`, randomChallenge, 300);
-
-    return c.json({
-      challenge: randomChallenge,
-      rpId,
-      timeout: 60000,
-      userVerification: 'preferred',
-    });
-  });
+  router.route('/passkey', createPasskeyRouter({ service: opts.passkeyService, jwtSecret: opts.jwtSecret, cache }));
 
   return router;
 }

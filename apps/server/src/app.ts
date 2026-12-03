@@ -20,6 +20,8 @@ import {
   BotNotificationDispatcher,
   type CacheClient,
   InMemoryCacheClient,
+  PasskeyService,
+  type IdentityRepository,
 } from '@homedash/server-runtime';
 import { createAuthRouter } from './routes/auth';
 import { createSyncRouter } from './routes/sync';
@@ -34,6 +36,10 @@ import { createNotificationsRouter } from './routes/notifications';
 export interface AppOptions {
   jwtSecret?: string;
   authCache?: CacheClient;
+  identityRepository?: IdentityRepository;
+  bootstrapSecret?: string;
+  webauthnOrigin?: string;
+  rpName?: string;
   magicLinkSecret?: string;
   rpId?: string;
   corsOrigins?: string[];
@@ -56,6 +62,12 @@ export function createApp(opts?: AppOptions) {
     throw new Error('JWT_SECRET must be provided when constructing the server app.');
   }
   const authCache = opts?.authCache ?? new InMemoryCacheClient();
+  const identityRepository = opts?.identityRepository;
+  const sessionAuthority = identityRepository
+    ? async (session: import('@homedash/server-runtime').SessionPayload) => session.role === 'caregiver_guest' || identityRepository.authorize(session)
+    : undefined;
+  const passkeyService = identityRepository ? new PasskeyService({ repository: identityRepository, cache: authCache, jwtSecret,
+    rpId: opts?.rpId ?? 'localhost', rpName: opts?.rpName ?? 'HomeDash Family OS', origin: opts?.webauthnOrigin ?? 'http://localhost:3000', bootstrapSecret: opts?.bootstrapSecret }) : undefined;
   const pubsub = opts?.pubsub || new SyncPubSub();
   const healthService = opts?.healthService || new HealthService();
   const financeService = opts?.financeService || new FinanceService();
@@ -104,10 +116,11 @@ export function createApp(opts?: AppOptions) {
   // legacy aliases and SSE. Individual protected routers still require auth.
   app.use('*', async (c, next) => {
     c.set('authCache' as any, authCache);
+    c.set('sessionAuthority' as any, sessionAuthority);
     // Refresh authenticates its own rotating credential, even if a client's
     // common headers still contain the expired access token.
-    if (c.req.header('Authorization') && c.req.path !== '/api/v1/auth/refresh') {
-      return authMiddleware(jwtSecret, authCache)(c, next);
+    if (c.req.header('Authorization') && c.req.path !== '/api/v1/auth/refresh' && !/^\/api\/v1\/auth\/passkey\/(?:login|bootstrap)\/(?:options|verify)$/.test(c.req.path)) {
+      return authMiddleware(jwtSecret, authCache, sessionAuthority)(c, next);
     }
     await next();
   });
@@ -148,6 +161,8 @@ export function createApp(opts?: AppOptions) {
     jwtSecret,
     magicLinkSecret: opts?.magicLinkSecret,
     cache: authCache,
+    passkeyService,
+    identityRepository,
     rpId: opts?.rpId,
   });
   app.route('/api/v1/auth', authRouter);
@@ -165,6 +180,7 @@ export function createApp(opts?: AppOptions) {
     pubsub,
     jwtSecret,
     authCache,
+    sessionAuthority,
   });
   app.route('/api/v1/realtime', realtimeRouter);
   app.route('/realtime', realtimeRouter);

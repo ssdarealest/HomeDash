@@ -10,6 +10,7 @@
     "start": "bun src/index.ts",
     "test": "vitest run",
     "test:integration": "vitest run test/auth.integration.test.ts",
+    "test:passkeys": "vitest run test/passkeys.integration.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -17,14 +18,16 @@
     "@homedash/server-runtime": "workspace:^",
     "@homedash/server-schema": "workspace:^",
     "@homedash/shared": "workspace:^",
-    "hono": "catalog:",
     "@hono/zod-validator": "catalog:",
+    "hono": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@homedash/sync-engine": "workspace:^",
+    "@simplewebauthn/server": "catalog:",
+    "@types/node": "catalog:",
+    "postgres": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:",
-    "@types/node": "catalog:"
+    "vitest": "catalog:"
   }
 }

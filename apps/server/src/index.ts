@@ -1,13 +1,18 @@
 import { createApp } from './app';
 import { runMigrations } from '@homedash/server-schema/migrate';
-import { ValkeyCacheClient } from '@homedash/server-runtime';
+import { ValkeyCacheClient, PostgresIdentityRepository } from '@homedash/server-runtime';
 import { loadServerConfig } from './config';
 
 const config = loadServerConfig();
 let migrationsReady = config.nodeEnv !== 'production';
+const identityRepository = new PostgresIdentityRepository(config.databaseUrl);
 const app = createApp({
   jwtSecret: config.jwtSecret,
   authCache: new ValkeyCacheClient(config.valkeyUrl),
+  identityRepository,
+  bootstrapSecret: config.bootstrapSecret,
+  rpName: config.webauthn.rpName,
+  webauthnOrigin: config.webauthn.origin,
   rpId: config.webauthn.rpId,
   corsOrigins: config.corsOrigins,
   isReady: () => migrationsReady,

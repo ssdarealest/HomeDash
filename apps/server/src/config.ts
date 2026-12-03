@@ -13,6 +13,7 @@ const environmentSchema = z.object({
   MINIO_DEFAULT_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/).default('homedash-assets'),
   JWT_SECRET: z.string().min(1).optional(),
   JWT_EXPIRES_IN: z.string().min(1).default('15m'),
+  BOOTSTRAP_SECRET: z.preprocess(value => value === '' ? undefined : value, z.string().min(32).max(256).optional()),
   WEBAUTHN_RP_NAME: z.string().min(1).default('HomeDash Family OS'),
   WEBAUTHN_RP_ID: z.string().min(1).optional(),
   WEBAUTHN_ORIGIN: z.string().url().optional(),
@@ -34,6 +35,7 @@ export interface ServerConfig {
   };
   jwtSecret: string;
   jwtExpiresIn: string;
+  bootstrapSecret?: string;
   webauthn: {
     rpName: string;
     rpId: string;
@@ -113,6 +115,15 @@ export function loadServerConfig(environment: Record<string, string | undefined>
     throw new Error('JWT_SECRET must be at least 32 characters in production.');
   }
 
+  const webauthnOrigin = new URL(origin);
+  if (webauthnOrigin.origin !== origin || (webauthnOrigin.hostname !== rpId && !webauthnOrigin.hostname.endsWith(`.${rpId}`)) ||
+      (webauthnOrigin.protocol !== 'https:' && !(webauthnOrigin.protocol === 'http:' && webauthnOrigin.hostname === 'localhost'))) {
+    throw new Error('WEBAUTHN_ORIGIN must be a secure canonical origin within WEBAUTHN_RP_ID.');
+  }
+  if (values.BOOTSTRAP_SECRET && values.BOOTSTRAP_SECRET === jwtSecret) {
+    throw new Error('BOOTSTRAP_SECRET must be separate from JWT_SECRET.');
+  }
+
   return {
     nodeEnv: values.NODE_ENV,
     port: values.PORT,
@@ -128,6 +139,7 @@ export function loadServerConfig(environment: Record<string, string | undefined>
     },
     jwtSecret,
     jwtExpiresIn: values.JWT_EXPIRES_IN,
+    bootstrapSecret: values.BOOTSTRAP_SECRET,
     webauthn: { rpName: values.WEBAUTHN_RP_NAME, rpId, origin },
     corsOrigins: parseOrigins(values.CORS_ORIGINS, values.NODE_ENV),
   };

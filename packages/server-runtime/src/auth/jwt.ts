@@ -8,6 +8,7 @@ export interface SessionPayload {
   isTemporaryCaregiver?: boolean;
   patientMemberId?: string;
   grantId?: string;
+  accountSessionId?: string;
   iss?: string;
   aud?: string;
   sub?: string;
@@ -77,6 +78,7 @@ export async function verifySessionJwt(
       !Number.isInteger(payload.exp) || !Number.isInteger(payload.iat) ||
       payload.exp! <= now || payload.iat! > now ||
       payload.exp! <= payload.iat! || payload.exp! - payload.iat! > 3600 ||
+      (payload.accountSessionId !== undefined && (typeof payload.accountSessionId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.accountSessionId))) ||
       (payload.grantId !== undefined && !nonempty(payload.grantId)) ||
       (payload.patientMemberId !== undefined && !nonempty(payload.patientMemberId)) ||
       (payload.isTemporaryCaregiver !== undefined && typeof payload.isTemporaryCaregiver !== 'boolean')

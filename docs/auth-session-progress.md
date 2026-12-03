@@ -1,6 +1,6 @@
 # Authentication continuation: session and replay contract
 
-Task 3 remains in progress. This document describes the session/replay foundation; it does not establish production-ready authentication. Persisted identities/membership checks, full WebAuthn verification/bootstrap, route/service patient and action authorization, RLS transactions, rate limits, and client integration remain release blockers in `REWORK_PLAN.md`.
+Task 3 remains in progress. This document describes the session/replay foundation; it does not establish production-ready authentication. Backend passkey registration/assertion verification and persisted account identity/session checks now exist. Caregiver identity/invitation persistence, route/service patient and action authorization, least-privilege authentication database access/RLS transactions, rate limits, device-management/account-recovery workflows, and client/platform integration remain release blockers in `REWORK_PLAN.md`.
 
 ## Access and renewal
 
@@ -16,6 +16,37 @@ Task 3 remains in progress. This document describes the session/replay foundatio
 
 Production startup injects the configured Valkey adapter into auth and realtime routes. All replicas must share that auth store. Production/development Compose configure AOF, `appendfsync always`, persistent `/data`, and `noeviction`. An externally managed Valkey service must provide equivalent persistence/no-eviction behavior: losing acknowledged grant, consumption, or revocation records is not a supported recovery procedure. Protect and back up this store; never expose it publicly.
 
-Old access JWTs and caregiver invitations lack the required claims/identity and must be reissued after this upgrade. Existing clients must implement refresh and secure credential storage before the new caregiver workflow is considered usable end to end. Account-session renewal, device revocation, signing-key rotation, and account recovery remain separate unfinished Task 3 work.
+Old access JWTs and caregiver invitations lack the required claims/identity and must be reissued after this upgrade. Existing clients must implement refresh and secure credential storage before the new caregiver workflow is considered usable end to end. Persisted account-session renewal now exists as described below. Device-management UI/API workflows, signing-key deployment automation, and account recovery remain unfinished Task 3 work.
 
 Migration startup takes a PostgreSQL session advisory lock. Pass a URL (the runner owns and closes a dedicated client) or an exclusively used injected client configured with `max: 1`, `max_lifetime: 0`, and `idle_timeout: 0`. Timed or pooled clients are rejected to prevent moving the lock between backend sessions. Caller-owned clients remain caller-owned.
+
+
+## Persisted passkey accounts
+
+Use a configured `WEBAUTHN_RP_ID`, canonical `WEBAUTHN_ORIGIN` within that RP domain, and `WEBAUTHN_RP_NAME`. HTTPS is required except for `http://localhost` development. Browser/native host association and passkey-provider compatibility still require platform verification; the automated fixture validates the server wire protocol and real signatures, not device UX.
+
+The server uses SimpleWebAuthn for registration and assertions, requires user verification and discoverable credentials, and stores credential public keys, counters, backup/device metadata, current membership, and logical account sessions in PostgreSQL. Private keys stay on authenticators. Composite foreign keys prevent binding a credential or membership from a different user/household into a session. New migrations preserve existing rows; auth tables default to deny under RLS.
+
+### First-owner setup
+
+1. Apply migrations to the existing database with the migration role. Provision the trusted authentication database permissions before exercising these routes. **Least-privilege authentication functions/roles and ordinary request RLS are not yet a completed release gate.** The current repository needs trusted authentication-table and bootstrap access; do not add permissive tenant policies as a workaround.
+2. Generate a separate random operator secret, for example with `openssl rand -base64 32`. Set `BOOTSTRAP_SECRET` only for initial setup. It must differ from `JWT_SECRET`; do not publish it, put it in a URL, or log it.
+3. POST `/api/v1/auth/passkey/bootstrap/options` with the `X-HomeDash-Bootstrap-Token` header and `{ "fullName": "...", "householdName": "..." }`. On a populated database, supply the explicit existing `householdId` instead of creating a replacement household. Existing household data and members are preserved.
+4. The response is `{ "challengeId": "...", "options": { ... } }`. Complete the platform's WebAuthn registration with those options, then POST `{ "challengeId": "...", "response": <RegistrationResponseJSON> }` to `/api/v1/auth/passkey/bootstrap/verify` with the same operator header.
+5. The verified credential, user, admin membership and initial session are committed in one transaction. PostgreSQL serializes concurrent bootstrap attempts; only one first credential succeeds. Bootstrap refuses once any credential record exists, including revoked credentials. Remove `BOOTSTRAP_SECRET` after setup; it is not an account-recovery mechanism.
+
+### Enrollment, login, refresh and logout
+
+- POST `/api/v1/auth/passkey/register/options` with the current account bearer token. The server selects the persisted user identity and excludes their existing credentials; caller-supplied names/roles/user IDs do not choose an identity. Complete registration, then POST `{ "challengeId": "...", "response": <RegistrationResponseJSON> }` to `/register/verify` under the same `/api/v1/auth/passkey` prefix and logical account session. Credential writes recheck the live account session transactionally. Caregiver grants cannot enroll persistent credentials.
+- POST `/api/v1/auth/passkey/login/options`, then complete a discoverable WebAuthn assertion and POST `{ "challengeId": "...", "response": <AuthenticationResponseJSON>, "householdId": "optional known membership" }` to `/login/verify`. User handle, signature, RP, origin, user verification, challenge expiry/operation and authenticator counter must match. An assertion cannot select another household or elevate a role. A user with multiple active memberships must supply the intended household ID; account/household discovery UX remains future work.
+- Login/bootstrap return `sessionToken`, `expiresAt`, `refreshToken`, `refreshExpiresAt`, `userId`, `householdId`, and the current persisted `role`. Access tokens last at most 15 minutes. Logical account sessions last seven days from verified login; rotation does not extend that deadline.
+- POST the opaque `refreshToken` to `/api/v1/auth/refresh`. Only its SHA-256 digest is stored. PostgreSQL locks and rotates the digest atomically, so concurrent use succeeds once. Refresh uses current membership/role and refuses expired/revoked sessions, memberships and credentials. A lost refresh response may require another passkey login; retry recovery is not yet an idempotent workflow.
+- Every account request and SSE authorization check requires the matching live database session, user, household, current role, membership and credential. Reconstructing a server/cache does not restore a revoked database session. POST `/api/v1/auth/logout` revokes the database session as well as its access-token cache entry; other account sessions remain independent.
+- Replacing `JWT_SECRET` stops acceptance of old access signatures. Opaque refresh credentials remain governed by their persisted session/grant state and can obtain access tokens signed with the new key. For a suspected refresh/session-store compromise, revoke the affected PostgreSQL sessions and caregiver grants as well; key replacement alone is not grant revocation. Multi-key rollout/operational tooling is still pending.
+
+Public passkey requests are limited to 64 KiB before decoding JSON/attestation data. Challenges expire after five minutes and work once across replicas. Missing identity configuration returns 503; verification failures return a generic 401. Request-rate controls and authentication audit trails remain release work.
+
+The new PostgreSQL CI suite uses real P-256 signatures, standard CBOR authenticator fixtures, clean/populated migrations, challenge and refresh concurrency, assertion origin/RP/UV/handle/signature rejection, replay/counter/expiry checks, current membership/role enforcement, credential revocation, server reconstruction and active-stream revocation. Physical Android/iOS/WebAuthn-provider compatibility and Flutter secure credential storage/refresh/reconnect remain unverified here.
+
+
+Known proof/error-handling follow-ups from independent review: duplicate credential-ID enrollment is rejected by PostgreSQL but currently surfaces as HTTP 500; counter-concurrency coverage uses a shared challenge rather than forced distinct-challenge interleaving; negative registration RP/origin/UV/malformed-attestation fixtures remain to be added. No hardware-attestation claim is made (`fmt: none` is intentional).

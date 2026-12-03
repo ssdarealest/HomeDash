@@ -1,16 +1,17 @@
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
-import { verifySessionToken, isSessionActive, type CacheClient, type SyncPubSub } from '@homedash/server-runtime';
+import { verifySessionToken, isSessionActive, type CacheClient, type SessionAuthority, type SyncPubSub } from '@homedash/server-runtime';
 
 export interface RealtimeRouterOptions {
   pubsub: SyncPubSub;
   jwtSecret: string;
   authCache?: CacheClient;
+  sessionAuthority?: SessionAuthority;
 }
 
 export function createRealtimeRouter(opts: RealtimeRouterOptions) {
   const router = new Hono();
-  const { pubsub, jwtSecret, authCache } = opts;
+  const { pubsub, jwtSecret, authCache, sessionAuthority } = opts;
 
   // GET /realtime/stream
   router.get('/stream', async (c) => {
@@ -21,7 +22,7 @@ export function createRealtimeRouter(opts: RealtimeRouterOptions) {
     }
 
     const payload = await verifySessionToken(token, jwtSecret);
-    if (!payload || !await isSessionActive(payload, authCache)) {
+    if (!payload || !await isSessionActive(payload, authCache, sessionAuthority)) {
       return c.json({ error: 'Unauthorized: invalid or expired session token' }, 401);
     }
 
@@ -43,7 +44,7 @@ export function createRealtimeRouter(opts: RealtimeRouterOptions) {
         // Subscribe to real-time sync invalidations for this household
         unsubscribe = pubsub.subscribe(householdId, async (event) => {
           try {
-            if (!await isSessionActive(payload, authCache)) {
+            if (!await isSessionActive(payload, authCache, sessionAuthority)) {
               unsubscribe?.();
               await stream.close();
               return;
@@ -67,7 +68,7 @@ export function createRealtimeRouter(opts: RealtimeRouterOptions) {
           await stream.sleep(Math.min(30000, Math.max(1, payload.exp! * 1000 - Date.now())));
           if (!stream.aborted && !stream.closed) {
             try {
-              if (!await isSessionActive(payload, authCache)) break;
+              if (!await isSessionActive(payload, authCache, sessionAuthority)) break;
               await stream.writeSSE({ event: 'ping', data: 'heartbeat' });
             } catch {
               break;

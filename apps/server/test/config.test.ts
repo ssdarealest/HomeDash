@@ -79,3 +79,15 @@ describe('server configuration', () => {
     expect(config.nodeEnv).toBe('development');
   });
 });
+
+
+describe('Passkey operator configuration', () => {
+  it('leaves bootstrap disabled by default and rejects short operator secrets', () => {
+    expect(loadServerConfig(validEnvironment).bootstrapSecret).toBeUndefined();
+    expect(() => loadServerConfig({ ...validEnvironment, BOOTSTRAP_SECRET: 'short' })).toThrow(/BOOTSTRAP_SECRET/);
+  });
+  it('requires a separate operator secret and an origin matching the RP domain', () => {
+    expect(() => loadServerConfig({ ...validEnvironment, BOOTSTRAP_SECRET: validEnvironment.JWT_SECRET })).toThrow(/BOOTSTRAP_SECRET/);
+    expect(() => loadServerConfig({ ...validEnvironment, WEBAUTHN_ORIGIN: 'https://evil.example.test' })).toThrow(/WEBAUTHN/);
+  });
+});

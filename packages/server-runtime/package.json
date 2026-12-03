@@ -19,14 +19,16 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@homedash/shared": "workspace:^",
     "@homedash/protocol": "workspace:^",
+    "@homedash/shared": "workspace:^",
+    "@simplewebauthn/server": "catalog:",
     "hono": "catalog:",
-    "ioredis": "catalog:"
+    "ioredis": "catalog:",
+    "postgres": "catalog:"
   },
   "devDependencies": {
+    "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:",
-    "@types/node": "catalog:"
+    "vitest": "catalog:"
   }
 }

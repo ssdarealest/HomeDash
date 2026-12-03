@@ -118,27 +118,11 @@ describe('Auth REST Endpoints (/api/v1/auth)', () => {
     expect(res.status).toBe(401);
   });
 
-  it('should generate WebAuthn passkey registration and login options', async () => {
+  it('fails closed instead of offering demo passkey options without an identity repository', async () => {
     const token = await signSessionJwt({ userId: 'user-1', householdId: 'household-1', role: 'admin' }, jwtSecret);
-    const regRes = await app.request('/api/v1/auth/passkey/register/options', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
-        username: 'alice@homedash.local',
-        displayName: 'Alice Johnson',
-      }),
-    });
-    expect(regRes.status).toBe(200);
-    const regBody = await regRes.json();
-    expect(regBody.challenge).toBeDefined();
-    expect(regBody.rp.id).toBeDefined();
-
-    const loginRes = await app.request('/api/v1/auth/passkey/login/options', {
-      method: 'POST',
-    });
-    expect(loginRes.status).toBe(200);
-    const loginBody = await loginRes.json();
-    expect(loginBody.challenge).toBeDefined();
+    const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+    expect((await app.request('/api/v1/auth/passkey/register/options', { method: 'POST', headers, body: '{}' })).status).toBe(503);
+    expect((await app.request('/api/v1/auth/passkey/login/options', { method: 'POST' })).status).toBe(503);
   });
 
   it('should prevent replay of consumed caregiver magic link token', async () => {
