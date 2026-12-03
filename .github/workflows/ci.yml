@@ -140,6 +140,7 @@ jobs:
           pnpm --filter @homedash/server-schema test:integration
           pnpm --filter @homedash/server test:passkeys
           pnpm --filter @homedash/server test:caregivers
+          pnpm --filter @homedash/server test:sessions
           pnpm --filter @homedash/server test:rls
 
   valkey-integration:

@@ -11,6 +11,13 @@ export interface AccountSession {
   id: string; userId: string; householdId: string; memberId: string;
   credentialId: string; role: UserRole; fullName: string; expiresAt: Date;
 }
+export interface AccountSessionSummary {
+  id: string; createdAt: Date; lastUsedAt: Date; expiresAt: Date; isCurrent: boolean;
+  passkey: { deviceType: string; backedUp: boolean };
+}
+export interface AccountSessionsPage {
+  sessions: AccountSessionSummary[]; nextCursor: string | null;
+}
 export interface BootstrapIdentity {
   userId: string; fullName: string; householdName?: string; householdId?: string;
 }
@@ -128,8 +135,8 @@ export class PostgresIdentityRepository {
       JOIN auth_credentials c ON c.id = s.credential_id AND c.user_id = s.user_id
       JOIN users u ON u.id = s.user_id
       WHERE (s.id = ${id} OR s.refresh_hash = ${refreshHash})
-      AND s.revoked_at IS NULL AND s.expires_at > now() AND c.revoked_at IS NULL
-      AND m.revoked_at IS NULL AND m.role != 'caregiver_guest' AND (m.valid_until IS NULL OR m.valid_until > now())
+      AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp() AND c.revoked_at IS NULL
+      AND m.revoked_at IS NULL AND m.role != 'caregiver_guest' AND (m.valid_until IS NULL OR m.valid_until > clock_timestamp())
       ${lock ? tx`FOR UPDATE OF s` : tx``}`;
     return rows[0] ? session(rows[0]) : null;
   }
@@ -151,6 +158,55 @@ export class PostgresIdentityRepository {
     const rows = await this.sql`UPDATE auth_sessions SET revoked_at = now()
       WHERE id = ${id} AND user_id = ${userId} AND household_id = ${householdId} AND revoked_at IS NULL RETURNING id`;
     return rows.length === 1;
+  }
+  private async currentAccount(tx: Db, payload: SessionPayload): Promise<AccountSession | null> {
+    if (payload.role === 'caregiver_guest' || !payload.accountSessionId || !payload.exp || payload.exp * 1000 <= Date.now()) return null;
+    const actor = await this.lookupSession(tx, payload.accountSessionId);
+    return actor && actor.userId === payload.userId && actor.householdId === payload.householdId && actor.role === payload.role &&
+      (!payload.memberId || actor.memberId === payload.memberId) && actor.expiresAt.getTime() > Date.now() ? actor : null;
+  }
+  async listAccountSessions(payload: SessionPayload, options: { limit: number; cursor?: string }): Promise<AccountSessionsPage | 'unauthorized' | 'invalid-cursor'> {
+    if (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 100) throw new RangeError('Invalid session page limit.');
+    return this.sql.begin(async tx => {
+      const actor = await this.currentAccount(tx, payload);
+      if (!actor) return 'unauthorized';
+      if (options.cursor) {
+        const [cursor] = await tx`SELECT id FROM auth_sessions WHERE id = ${options.cursor}
+          AND user_id = ${actor.userId} AND household_id = ${actor.householdId}`;
+        if (!cursor) return 'invalid-cursor';
+      }
+      const rows = await tx`SELECT s.id, s.created_at, s.last_used_at,
+          LEAST(s.expires_at, COALESCE(m.valid_until, 'infinity'::timestamptz)) AS effective_expires_at,
+          c.device_type, c.backed_up
+        FROM auth_sessions s
+        JOIN household_members m ON m.id = s.member_id AND m.user_id = s.user_id AND m.household_id = s.household_id
+        JOIN auth_credentials c ON c.id = s.credential_id AND c.user_id = s.user_id
+        WHERE s.user_id = ${actor.userId} AND s.household_id = ${actor.householdId}
+          AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp() AND c.revoked_at IS NULL
+          AND m.revoked_at IS NULL AND m.role != 'caregiver_guest' AND (m.valid_until IS NULL OR m.valid_until > clock_timestamp())
+          AND (${options.cursor ?? null}::uuid IS NULL OR (s.created_at,s.id) <
+            (SELECT p.created_at,p.id FROM auth_sessions p WHERE p.id = ${options.cursor ?? null}
+              AND p.user_id = ${actor.userId} AND p.household_id = ${actor.householdId}))
+        ORDER BY s.created_at DESC,s.id DESC LIMIT ${options.limit + 1}`;
+      const sessions = rows.slice(0, options.limit).map(row => ({ id: row.id as string, createdAt: row.created_at as Date,
+        lastUsedAt: row.last_used_at as Date, expiresAt: row.effective_expires_at as Date, isCurrent: row.id === actor.id,
+        passkey: { deviceType: row.device_type as string, backedUp: row.backed_up as boolean } }));
+      return { sessions, nextCursor: rows.length > options.limit ? sessions[sessions.length - 1].id : null };
+    });
+  }
+  async revokeAccountSession(payload: SessionPayload, id: string): Promise<'revoked' | 'not-found' | 'unauthorized'> {
+    if (!payload.accountSessionId || payload.role === 'caregiver_guest') return 'unauthorized';
+    return this.sql.begin(async tx => {
+      // Every selected-session revoker locks actor and target in the same order.
+      // Recheck authority after waiting: the other session may have revoked us.
+      await tx`SELECT id FROM auth_sessions WHERE user_id = ${payload.userId} AND household_id = ${payload.householdId}
+        AND id IN (${payload.accountSessionId!},${id}) ORDER BY id FOR UPDATE`;
+      const actor = await this.currentAccount(tx, payload);
+      if (!actor) return 'unauthorized';
+      const rows = await tx`UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at,clock_timestamp())
+        WHERE id = ${id} AND user_id = ${actor.userId} AND household_id = ${actor.householdId} RETURNING id`;
+      return rows.length === 1 ? 'revoked' : 'not-found';
+    });
   }
   private async currentAdmin(tx: Db, payload: SessionPayload): Promise<AccountSession | null> {
     if (payload.role !== 'admin' || !payload.accountSessionId) return null;
@@ -264,4 +320,4 @@ export class PostgresIdentityRepository {
 }
 
 export type IdentityRepository = Pick<PostgresIdentityRepository,
-  'canBootstrap' | 'account' | 'findCredential' | 'credentials' | 'bootstrap' | 'registerCredential' | 'login' | 'authorize' | 'refresh' | 'revokeSession' | 'inviteCaregiver' | 'listCaregiverInvitations' | 'consumeCaregiver' | 'authorizeCaregiver' | 'refreshCaregiver' | 'revokeCaregiverSession' | 'revokeCaregiverInvitation'>;
+  'canBootstrap' | 'account' | 'findCredential' | 'credentials' | 'bootstrap' | 'registerCredential' | 'login' | 'authorize' | 'refresh' | 'revokeSession' | 'listAccountSessions' | 'revokeAccountSession' | 'inviteCaregiver' | 'listCaregiverInvitations' | 'consumeCaregiver' | 'authorizeCaregiver' | 'refreshCaregiver' | 'revokeCaregiverSession' | 'revokeCaregiverInvitation'>;

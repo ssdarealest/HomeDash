@@ -27,12 +27,34 @@ const OpaqueTokenSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const ConsumeSchema = z.object({ token: OpaqueTokenSchema });
 const RefreshSchema = z.object({ refreshToken: OpaqueTokenSchema });
 const InvitationIdSchema = z.object({ id: z.string().uuid() });
+const SessionsQuerySchema = z.object({ limit: z.coerce.number().int().min(1).max(100).default(25), cursor: z.string().uuid().optional() });
 
 export function createAuthRouter(opts: AuthRouterOptions) {
   const router = new Hono();
   const cache = opts.cache ?? new InMemoryCacheClient();
   const activeSession = authMiddleware(opts.jwtSecret, cache);
   router.use('*', async (c, next) => { c.header('Cache-Control', 'no-store'); await next(); });
+
+  router.get('/sessions', activeSession, requireRole(['admin', 'senior', 'teen_child']),
+    zValidator('query', SessionsQuerySchema, (result, c) => {
+      if (!result.success) return c.json({ error: 'Invalid session page' }, 400);
+    }), async c => {
+      if (!opts.identityRepository) return c.json({ error: 'Authentication unavailable' }, 503);
+      const page = await opts.identityRepository.listAccountSessions(c.get('session' as any) as SessionPayload, c.req.valid('query'));
+      if (page === 'unauthorized') return c.json({ error: 'Invalid or expired session' }, 401);
+      if (page === 'invalid-cursor') return c.json({ error: 'Invalid session page' }, 400);
+      return c.json(page);
+    });
+
+  router.post('/sessions/:id/revoke', activeSession, requireRole(['admin', 'senior', 'teen_child']),
+    zValidator('param', InvitationIdSchema, (result, c) => {
+      if (!result.success) return c.json({ error: 'Session not found' }, 404);
+    }), async c => {
+      if (!opts.identityRepository) return c.json({ error: 'Authentication unavailable' }, 503);
+      const result = await opts.identityRepository.revokeAccountSession(c.get('session' as any) as SessionPayload, c.req.valid('param').id);
+      if (result === 'unauthorized') return c.json({ error: 'Invalid or expired session' }, 401);
+      return result === 'revoked' ? c.body(null, 204) : c.json({ error: 'Session not found' }, 404);
+    });
 
   router.post('/refresh', zValidator('json', RefreshSchema, (result, c) => {
     if (!result.success) return c.json({ error: 'Invalid or expired session' }, 401);
