@@ -16,7 +16,8 @@
     "build": "tsc --noEmit",
     "test": "vitest run",
     "test:integration": "node scripts/valkey-integration.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:rate-limits": "vitest run test/rate-limit.test.ts test/rate-limit.integration.test.ts"
   },
   "dependencies": {
     "@homedash/protocol": "workspace:^",

@@ -33,6 +33,7 @@ import { createFinanceRouter } from './routes/finance';
 import { createIngestRouter } from './routes/ingest';
 import { createVaultBreakGlassRouter } from './routes/vault-break-glass';
 import { createNotificationsRouter } from './routes/notifications';
+import { credentialExchangeRateLimit } from './auth-rate-limit';
 
 export interface AppOptions {
   jwtSecret?: string;
@@ -111,7 +112,11 @@ export function createApp(opts?: AppOptions) {
   // Enable CORS
   app.use('*', cors({
     origin: opts?.corsOrigins?.length ? opts.corsOrigins : '*',
+    exposeHeaders: ['Retry-After'],
   }));
+
+  // Before credential parsing, presented bearer validation and database work.
+  app.use('*', credentialExchangeRateLimit(authCache, jwtSecret));
 
   // Validate presented sessions and revocation once before any router, including
   // legacy aliases and SSE. Individual protected routers still require auth.

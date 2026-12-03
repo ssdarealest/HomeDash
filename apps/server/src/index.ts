@@ -2,6 +2,7 @@ import { createApp } from './app';
 import { runMigrations } from '@homedash/server-schema/migrate';
 import { ValkeyCacheClient, PostgresIdentityRepository } from '@homedash/server-runtime';
 import { loadServerConfig } from './config';
+import { createRequestHandler } from './request-handler';
 
 const config = loadServerConfig();
 let migrationsReady = config.nodeEnv !== 'production';
@@ -31,5 +32,5 @@ console.log(`[Family OS] Backend API server running on port ${port}`);
 
 export default {
   port,
-  fetch: app.fetch,
+  fetch: createRequestHandler(app),
 };

@@ -172,6 +172,8 @@ jobs:
         run: |
           pnpm --filter @homedash/server-runtime test:integration
           pnpm --filter @homedash/server test:integration
+          pnpm --filter @homedash/server-runtime test:rate-limits
+          pnpm --filter @homedash/server test:rate-limits
 
   compose-smoke:
     name: Docker Compose infrastructure smoke
