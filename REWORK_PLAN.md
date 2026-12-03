@@ -63,6 +63,8 @@ These findings set the implementation order and must have regression tests befor
 
 **Progress note:** Commit `53a6b09` adds the CI workflow, real Flutter package commands, pinned tool versions, integration smoke jobs, license checking, and a Dart HLC unit test. The Task 1 exit gate remains open until the workflow passes, iOS build validation runs on macOS if iOS remains supported, and the remaining source-text checks are replaced with meaningful Dart behavior tests as their modules are reworked.
 
+**Dependency audit follow-up (December 3, 2026):** Both the pre-continuation lockfile (`54a86ca`) and the Astryx lockfile report the same eight advisories: two critical (tinypool), two high (Drizzle/Zod), and four moderate (esbuild/Vitest tooling). No advisories were added by Astryx. The audit CI/release gate remains failing; plan supported dependency upgrades and rerun the complete suite before release. Do not suppress the findings or mark Task 1 complete. The non-mobile Turbo lint command currently runs zero tasks; add real TypeScript lint scripts before calling that gate meaningful.
+
 - [ ] Record baseline output for pnpm install --frozen-lockfile, pnpm build, pnpm test, pnpm lint, and pnpm typecheck. Separate pre-existing failures from later regressions.
 - [ ] Replace mobile echo scripts with real commands for Flutter analyze, Flutter test, Drift code generation, and supported target builds. Keep Vitest only for any remaining TypeScript tooling tests.
 - [ ] Add a deterministic Drift generation command using build_runner and verify generated output is committed or regenerated in CI according to one documented policy. Resolve the missing app_database.g.dart before depending on the app build. The CI check must hash the generated file before and after a second generation and fail on a mismatch; do not rely on `git diff` because ignored generated files are invisible to it.
@@ -97,6 +99,8 @@ These findings set the implementation order and must have regression tests befor
 **Outcome:** All API access is based on verifiable identities and explicit server-side permissions; caregiver access is scoped and one-time behavior is race-safe.
 
 **Primary files:** apps/server/src/routes/auth.ts, apps/server/src/app.ts, packages/server-runtime/src/auth, packages/server-runtime/src/middleware, packages/server-runtime/src/cache, packages/server-schema/src/schema/households.ts, packages/server-schema/src/rls.sql, apps/mobile/lib/domain/state/session_state.dart.
+
+**Progress note (December 3, 2026):** Session/replay foundations now have behavioral coverage: strict issuer/audience/subject/session-ID/role/expiry validation; 15-minute default sessions (one-hour maximum); shared Valkey-backed logout revocation (Compose persists every write and disables eviction); rotating hashed refresh credentials bounded by the caregiver invitation expiry; caregiver token identities and atomic hashed-key consumption across replicas; patient scope carried in the signed caregiver session; authenticated, session-bound registration options; and header-only API/SSE authentication. Existing sessions and invitations must be reissued after this change. This is an incremental Task 3 delivery, not its exit gate: persisted identities/memberships/credentials/devices, full WebAuthn verification/bootstrap, invitation membership checks and revocation, patient/action enforcement, rate limits, persisted account-session renewal/key rotation, transactional RLS, and Flutter authentication remain open. SSE checks authorization before each event, closes at access-token expiry, and detects idle logout within its 30-second heartbeat.
 
 - [ ] Add persisted user, household membership, passkey credential, device/session, caregiver invitation, and revocation operations using the existing users/household schema. Add versioned migrations for missing columns or indexes.
 - [ ] Complete the WebAuthn flow: authenticated registration options, registration verification and credential persistence, login options, signature/assertion verification, challenge binding and single-use consumption, RP/origin verification, and session issuance. Use a maintained WebAuthn implementation rather than hand-written signature verification.
@@ -208,6 +212,21 @@ These findings set the implementation order and must have regression tests befor
 - [ ] Validate platform-specific notification-listener permissions, consent screens, Android service lifecycle, and device testing. Handle denied permissions without breaking normal manual workflows.
 
 **Acceptance:** Flutter analyzer and tests pass; all main screens display database-derived data; app edits remain available offline and survive restart; no UI state can mint server authorization; accessibility and senior-mode checks pass on supported platforms.
+
+### Task 8a: Improve UI with Astryx components and conventions
+
+**Outcome:** Future user interfaces use Astryx's accessible components, neutral theme, and documented layout conventions.
+
+**Setup completed:** Installed `@astryxdesign/core`, `@stylexjs/stylex`, `@astryxdesign/theme-neutral`, and `@astryxdesign/cli`; ran `npx @astryxdesign/cli init` and read the generated `AGENTS.md` and `GEMINI.md`. React and React DOM satisfy the library's required peers. This installs design tooling; it does not yet migrate or theme an application.
+
+- [ ] Inventory the actual UI entry points and agree the integration boundary: Astryx is a React library and the existing client is Flutter. Keep the current client operational; document the platform/architecture decision before a cross-framework migration.
+- [ ] For applicable UI work, use Astryx components by default. Start new pages with `astryx build` and a matching template; preserve existing pages' sections when updating them. Read component props and layout docs first.
+- [ ] Wire core reset/component styles and the neutral Theme at the selected UI entry point. Use component props and theme tokens; keep app-wide density, color, and typography in the theme. Add a StyleX compiler only if the selected templates need it.
+- [ ] Improve navigation, forms, dense rows/tables, accessible focus/labels, and loading/empty/error/offline states using the library. Avoid decorative Card-wrapped lists and raw layout elements.
+- [ ] Verify phone/tablet/desktop layouts as applicable, keyboard and screen-reader operation, large text, contrast, and reduced motion with behavior tests and rendered inspection.
+- [ ] Run `pnpm exec astryx doctor --built <dir>` against the actual UI build, fix failures, and record evidence before marking the migration complete.
+
+**Acceptance:** The chosen UI builds and passes behavioral/accessibility checks; generated agent guidance is followed; Astryx diagnostics pass for the built UI. The Flutter/React boundary and any intentionally deferred surfaces are documented.
 
 ### Task 9: Complete realtime and peer-to-peer behavior
 

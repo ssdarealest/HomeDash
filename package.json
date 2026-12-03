@@ -14,7 +14,15 @@
     "check:licenses": "node scripts/check-licenses.mjs"
   },
   "devDependencies": {
+    "@astryxdesign/cli": "catalog:",
     "turbo": "^2.4.4",
     "typescript": "catalog:"
+  },
+  "dependencies": {
+    "@astryxdesign/core": "catalog:",
+    "@astryxdesign/theme-neutral": "catalog:",
+    "@stylexjs/stylex": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:"
   }
 }
