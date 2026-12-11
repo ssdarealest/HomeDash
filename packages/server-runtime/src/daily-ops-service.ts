@@ -3,6 +3,7 @@ import {
   GroceryCheckout,
   MealPlanCreate,
 } from '@homedash/protocol';
+import { AccessDeniedError } from './authorization';
 
 export interface GroceryItemRecord {
   id: string;
@@ -112,10 +113,12 @@ export class DailyOpsService {
   async checkGroceryItem(
     id: string,
     isChecked: boolean,
-    checkedByMemberId?: string
+    checkedByMemberId?: string,
+    householdId?: string
   ): Promise<GroceryItemRecord | null> {
     const item = this.groceryItems.get(id);
     if (!item) return null;
+    if (householdId !== undefined && item.householdId !== householdId) throw new AccessDeniedError();
     item.isChecked = isChecked;
     item.checkedByMemberId = checkedByMemberId;
     item.checkedAt = isChecked ? new Date().toISOString() : undefined;
@@ -259,9 +262,10 @@ export class DailyOpsService {
     return chore;
   }
 
-  async toggleChore(id: string, isCompleted: boolean): Promise<ChoreRecord | null> {
+  async toggleChore(id: string, isCompleted: boolean, householdId?: string): Promise<ChoreRecord | null> {
     const chore = this.chores.get(id);
     if (!chore) return null;
+    if (householdId !== undefined && chore.householdId !== householdId) throw new AccessDeniedError();
     chore.isCompleted = isCompleted;
     if (!isCompleted) {
       chore.verifiedByAdmin = false;
@@ -272,10 +276,12 @@ export class DailyOpsService {
 
   async verifyChore(
     id: string,
-    verified: boolean
+    verified: boolean,
+    householdId?: string
   ): Promise<{ chore: ChoreRecord; pointsAwarded: number; allowanceCreditedCents: number } | null> {
     const chore = this.chores.get(id);
     if (!chore) return null;
+    if (householdId !== undefined && chore.householdId !== householdId) throw new AccessDeniedError();
 
     let pointsAwarded = 0;
     let allowanceCreditedCents = 0;

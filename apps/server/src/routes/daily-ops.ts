@@ -12,6 +12,7 @@ import {
   authMiddleware,
   requireRole,
   DailyOpsService,
+  AccessDeniedError,
 } from '@homedash/server-runtime';
 import { z } from 'zod';
 
@@ -32,6 +33,13 @@ const ChoreCreateInputSchema = z.object({
 export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
   const router = new Hono();
   const { dailyOpsService, jwtSecret } = opts;
+
+  router.onError((error, c) => {
+    if (error instanceof AccessDeniedError) {
+      return c.json({ error: 'Forbidden: household mismatch' }, 403);
+    }
+    throw error;
+  });
 
   router.use('*', authMiddleware(jwtSecret));
 
@@ -78,11 +86,10 @@ export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
       const id = c.req.param('id');
       const session = c.get('session' as any);
       const { isChecked, checkedByMemberId } = c.req.valid('json');
-      const item = await dailyOpsService.checkGroceryItem(id, isChecked, checkedByMemberId || session.userId);
+      const item = await dailyOpsService.checkGroceryItem(
+        id, isChecked, checkedByMemberId || session.userId, session.householdId
+      );
       if (!item) return c.json({ error: 'Item not found' }, 404);
-      if (item.householdId !== session.householdId) {
-        return c.json({ error: 'Forbidden: household mismatch' }, 403);
-      }
       return c.json(item);
     }
   );
@@ -161,11 +168,8 @@ export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
       const id = c.req.param('id');
       const session = c.get('session' as any);
       const { isCompleted } = c.req.valid('json');
-      const chore = await dailyOpsService.toggleChore(id, isCompleted);
+      const chore = await dailyOpsService.toggleChore(id, isCompleted, session.householdId);
       if (!chore) return c.json({ error: 'Chore not found' }, 404);
-      if (chore.householdId !== session.householdId) {
-        return c.json({ error: 'Forbidden: household mismatch' }, 403);
-      }
       return c.json(chore);
     }
   );
@@ -180,11 +184,8 @@ export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
       const id = c.req.param('id');
       const session = c.get('session' as any);
       const { verified } = c.req.valid('json');
-      const res = await dailyOpsService.verifyChore(id, verified);
+      const res = await dailyOpsService.verifyChore(id, verified, session.householdId);
       if (!res) return c.json({ error: 'Chore not found' }, 404);
-      if (res.chore.householdId !== session.householdId) {
-        return c.json({ error: 'Forbidden: household mismatch' }, 403);
-      }
       return c.json(res);
     }
   );
