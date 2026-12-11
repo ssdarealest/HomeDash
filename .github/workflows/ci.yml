@@ -183,6 +183,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Build pinned MinIO source image
+        run: docker compose -f deploy/docker-compose.dev.yml build minio
       - name: Start development services
         run: docker compose -f deploy/docker-compose.dev.yml up --detach --wait --wait-timeout 120
       - name: Smoke test PostgreSQL, Valkey, and MinIO
