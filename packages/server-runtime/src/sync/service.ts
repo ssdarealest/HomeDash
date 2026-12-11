@@ -49,13 +49,12 @@ export interface SyncJournalStore {
 }
 
 export class InMemorySyncJournalStore implements SyncJournalStore {
-  private records: SyncChangeRecord[] = [];
-  private currentId = 0;
+  private records = new Map<string, SyncChangeRecord[]>();
 
   async recordChange(input: RecordChangeInput): Promise<SyncChangeRecord> {
-    this.currentId += 1;
+    const householdRecords = this.records.get(input.householdId) ?? [];
     const record: SyncChangeRecord = {
-      id: this.currentId,
+      id: householdRecords.length + 1,
       entityTable: input.entityTable,
       entityId: input.entityId,
       operation: input.operation,
@@ -63,12 +62,13 @@ export class InMemorySyncJournalStore implements SyncJournalStore {
       hlcTimestamp: input.hlcTimestamp,
       createdAt: new Date().toISOString(),
     };
-    this.records.push(record);
+    householdRecords.push(record);
+    this.records.set(input.householdId, householdRecords);
     return { ...record };
   }
 
   async getChanges(householdId: string, cursor: number, limit: number): Promise<{ changes: SyncChangeRecord[]; hasMore: boolean }> {
-    const matching = this.records.filter((r) => r.id > cursor);
+    const matching = (this.records.get(householdId) ?? []).filter((r) => r.id > cursor);
     const slice = matching.slice(0, limit);
     return {
       changes: slice.map((r) => ({ ...r })),
@@ -77,12 +77,11 @@ export class InMemorySyncJournalStore implements SyncJournalStore {
   }
 
   async getHighwaterMark(householdId: string): Promise<number> {
-    return this.currentId;
+    return this.records.get(householdId)?.length ?? 0;
   }
 
   clear(): void {
-    this.records = [];
-    this.currentId = 0;
+    this.records.clear();
   }
 }
 

@@ -52,6 +52,47 @@ describe('Server Sync REST API', () => {
     );
   });
 
+  it.each(['/api/v1/sync', '/sync'])('isolates household pages and cursors through the default app at %s', async (basePath) => {
+    const defaultApp = createApp({ jwtSecret });
+    const otherHouseholdId = 'f0eebc99-9c0b-4ef8-bb6d-6bb9bd380a66';
+    const otherToken = await signSessionToken({
+      userId: 'e0eebc99-9c0b-4ef8-bb6d-6bb9bd380a55', householdId: otherHouseholdId, role: 'admin',
+    }, jwtSecret);
+    const post = async (path: string, token: string, body: unknown) => {
+      const response = await defaultApp.request(`${basePath}/${path}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const push = (scope: string, token: string, title: string) => post('push', token, {
+      householdId: scope, clientId: 'household-device', mutations: [{
+        entityTable: 'chores', entityId: crypto.randomUUID(), operation: 'INSERT', recordPayload: { title },
+        hlcTimestamp: '2026-11-18T10:00:00.000Z_00000001_household-device',
+      }],
+    });
+
+    await push(otherHouseholdId, otherToken, 'Private foreign chore');
+    const untouched = await post('pull', adminToken, { householdId, cursor: 0, limit: 1 });
+    expect(untouched.changes).toEqual([]);
+    expect(untouched.newCursor).toBe(0);
+    expect(untouched.hasMore).toBe(false);
+
+    expect((await push(householdId, adminToken, 'Own chore')).newHighwaterMark).toBe(1);
+    await push(otherHouseholdId, otherToken, 'Another private chore');
+    const own = await post('pull', adminToken, { householdId, cursor: 0, limit: 1 });
+    expect(own.changes.map((change: any) => change.recordPayload.title)).toEqual(['Own chore']);
+    expect(own.newCursor).toBe(1);
+    expect(own.hasMore).toBe(false);
+    const emptyPush = await post('push', adminToken, { householdId, clientId: 'household-device', mutations: [] });
+    expect(emptyPush.newHighwaterMark).toBe(1);
+
+    const foreign = await post('pull', otherToken, { householdId: otherHouseholdId, cursor: 0, limit: 10 });
+    expect(foreign.changes.map((change: any) => change.recordPayload.title)).toEqual(['Private foreign chore', 'Another private chore']);
+    expect(foreign.newCursor).toBe(2);
+  });
+
   it('should accept valid push mutations and return 200 with applied count and serverHlc', async () => {
     const pushBody: SyncPushRequest = {
       householdId,

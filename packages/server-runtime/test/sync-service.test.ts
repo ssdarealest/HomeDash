@@ -21,6 +21,83 @@ describe('Tier 4 Server Sync Service', () => {
     });
   });
 
+  it('keeps each household journal, page and highwater independent of interleaved writes', async () => {
+    const otherHouseholdId = 'c0eebc99-9c0b-4ef8-bb6d-6bb9bd380a33';
+    const write = (scope: string, title: string) => journalStore.recordChange({
+      householdId: scope,
+      entityTable: 'chores',
+      entityId: crypto.randomUUID(),
+      operation: 'INSERT',
+      recordPayload: { title },
+      hlcTimestamp: '2026-11-18T10:00:00.000Z:0001:node1',
+    });
+
+    await write(otherHouseholdId, 'Foreign first');
+    await write(householdId, 'Own first');
+    await write(otherHouseholdId, 'Foreign second');
+    await write(householdId, 'Own second');
+    await write(otherHouseholdId, 'Foreign third');
+
+    const first = await syncService.processPull(householdId, 'admin', { householdId, cursor: 0, limit: 1 });
+    expect(first.changes.map(change => change.recordPayload?.title)).toEqual(['Own first']);
+    expect(first.newCursor).toBe(1);
+    expect(first.hasMore).toBe(true);
+
+    const second = await syncService.processPull(householdId, 'admin', { householdId, cursor: first.newCursor, limit: 1 });
+    expect(second.changes.map(change => change.recordPayload?.title)).toEqual(['Own second']);
+    expect(second.newCursor).toBe(2);
+    expect(second.hasMore).toBe(false);
+    expect(await journalStore.getHighwaterMark(householdId)).toBe(2);
+    expect(await journalStore.getHighwaterMark(otherHouseholdId)).toBe(3);
+
+    const foreign = await syncService.processPull(otherHouseholdId, 'admin', { householdId: otherHouseholdId, cursor: 0, limit: 10 });
+    expect(foreign.changes.map(change => change.recordPayload?.title)).toEqual(['Foreign first', 'Foreign second', 'Foreign third']);
+    expect(foreign.newCursor).toBe(3);
+    expect(foreign.hasMore).toBe(false);
+  });
+
+  it('returns an empty journal and zero highwater for a household without writes', async () => {
+    await journalStore.recordChange({
+      householdId: 'c0eebc99-9c0b-4ef8-bb6d-6bb9bd380a33',
+      entityTable: 'chores',
+      entityId: crypto.randomUUID(),
+      operation: 'DELETE',
+      recordPayload: null,
+      hlcTimestamp: '2026-11-18T10:00:00.000Z:0001:node1',
+    });
+    const invalidations: number[] = [];
+    pubsub.subscribe(householdId, event => { invalidations.push(event.highwaterMark); });
+
+    const pull = await syncService.processPull(householdId, 'admin', { householdId, cursor: 0, limit: 1 });
+    expect(pull.changes).toEqual([]);
+    expect(pull.newCursor).toBe(0);
+    expect(pull.hasMore).toBe(false);
+    const push = await syncService.processPush(householdId, adminUserId, 'admin', {
+      householdId, clientId: 'empty-household-device', mutations: [],
+    });
+    expect(push.appliedCount).toBe(0);
+    expect(push.newHighwaterMark).toBe(0);
+    expect(invalidations).toEqual([0]);
+  });
+
+  it('clears all household partitions and restarts each cursor independently', async () => {
+    const write = (scope: string) => journalStore.recordChange({
+      householdId: scope, entityTable: 'chores', entityId: crypto.randomUUID(),
+      operation: 'INSERT', recordPayload: { title: 'Chore' },
+      hlcTimestamp: '2026-11-18T10:00:00.000Z:0001:node1',
+    });
+    const otherHouseholdId = 'c0eebc99-9c0b-4ef8-bb6d-6bb9bd380a33';
+    await write(householdId);
+    await write(otherHouseholdId);
+    journalStore.clear();
+
+    expect(await journalStore.getHighwaterMark(householdId)).toBe(0);
+    expect(await journalStore.getHighwaterMark(otherHouseholdId)).toBe(0);
+    expect(await journalStore.getChanges(otherHouseholdId, 0, 10)).toEqual({ changes: [], hasMore: false });
+    expect((await write(householdId)).id).toBe(1);
+    expect((await write(otherHouseholdId)).id).toBe(1);
+  });
+
   it('should process push mutations for allowed tables and publish invalidation', async () => {
     const invalidationSpy = vi.fn();
     pubsub.subscribe(householdId, invalidationSpy);
