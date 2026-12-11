@@ -16,6 +16,14 @@ Independent review found no Critical, Important or Minor issue in the household 
 
 Implementation commits are `5571732` for journal isolation, `5c720cc` for daily-operation authorization and `4c24f65` for CI/license tooling. Continue from these increments and inspect current PR checks before repeating historical repairs.
 
+### CI follow-up
+
+The [PR run for `59dabe6`](https://github.com/ssdarealest/HomeDash/actions/runs/48900330842) passed Node build/tests/typechecks, secret scanning and PostgreSQL integration. PostgreSQL exercised 12 migration, 20 passkey, 39 caregiver, 21 account-session/audit and 16 non-owner RLS cases. All 11 license-checker behavior cases passed on Linux. The audit still rejected eight advisories, Flutter failed formatting/parsing, and Compose could not pull the configured MinIO image.
+
+Valkey reached a previously hidden Node module-resolution error before its checks. The integration launcher now uses the installed Vitest runner to transform TypeScript imports, with the original real-service assertions retained. A subprocess regression proves that missing configuration reaches the required-URL error after module loading. Local focused checks passed 33 tests with the real-service case skipped, and runtime typecheck passed. Live Valkey verification remains for CI.
+
+Both Compose files now build MinIO from official release commit `9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a`, using independently verified digest-pinned Go/Alpine bases. The build preserves upstream release flags and license files. Commands, credentials, volumes, ports and health checks retain their previous configuration. CI explicitly builds before starting and running the original smoke checks. Docker/Go are unavailable locally, so compilation and service acceptance remain pending that CI run. Existing-volume upgrades are untested. The community repository is archived, leaving ongoing storage maintenance as an operational release decision. [Official release](https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z)
+
 ## 1. Resume from here
 
 **Task 3 is in progress. The project is not ready for release or merge based on the recorded evidence.** Several backend authentication increments are implemented, tested locally, reviewed, committed, and pushed. Production domain persistence, complete authorization/RLS deployment, native-client acceptance, and green CI remain unfinished.

@@ -36,6 +36,10 @@ Continue on the existing clean `refactor/v2` checkout. The current environment h
 - [x] Validate workflow structure and review the change independently.
 - [x] Privately triage the historical secret-scan finding, verify an exact fingerprint exclusion with actual Gitleaks and prove a new synthetic credential still fails.
 - [x] Reproduce Windows license-check invocation failure and use the package-manager lifecycle executable with behavioral command/report regressions. Run these regressions in CI.
+- [x] Inspect the resulting CI run. Node, PostgreSQL and secret-scan jobs pass; Linux license-script regressions pass.
+- [x] Repair the newly exposed Valkey Node/TypeScript integration launcher with a behavioral subprocess regression and preserve real-service assertions.
+- [x] Replace the unavailable MinIO image with a source build pinned to the verified official release and independent base-image digests. Preserve Compose settings and smoke checks.
+- [ ] Observe actual Valkey and source-built MinIO acceptance in remote CI. Retain Flutter, dependency and broader release gates.
 
 ## Acceptance and publication
 
