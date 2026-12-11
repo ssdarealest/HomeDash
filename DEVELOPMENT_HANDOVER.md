@@ -2,6 +2,20 @@
 
 Prepared on **December 11, 2026 (UTC)** for an agent taking over the rework on `refactor/v2`.
 
+## Continuation on December 12, 2026
+
+The continuation closes the in-memory journal's cross-household disclosure and daily-operation writes occurring before authorization. Each household now has its own journal sequence, pages and high-water marks. Grocery checks, chore toggles and chore verification validate the caller's household before state changes or allowance effects. Clients that used the previous globally numbered journal must clear cached synced data and restart cursors at zero before reconnecting. Durable domain repositories and sync reset/retention protocols remain open.
+
+The Node/PostgreSQL/Valkey CI jobs install pnpm before requesting its setup-node cache. The historical secret-scan finding was privately confirmed as public architecture prose. `.gitleaksignore` excludes only its exact historical fingerprint. Actual Gitleaks 8.24.3 scanning changed from one finding to zero for the recorded CI range, and a synthetic new credential remained detectable. Scanner PR comments are disabled because the job has a read-only token.
+
+The license checker now invokes the lifecycle package-manager executable directly, using Node for JavaScript entry files. This repairs Windows `spawnSync pnpm ENOENT` without a shell or allowlist changes. `pnpm check:licenses:test` passed ten command/report behavior cases, with one POSIX-only case skipped on Windows. CI runs the same regressions. The real checker approved all 278 installed packages on this platform.
+
+Fresh verification used a checksum-verified portable Node 24.22.2 on Windows. The system Node 26.3.0 did not compile the installed optional better-sqlite3 native package. No dependency versions or lockfile changed. `pnpm test --concurrency=1 --force` passed 372 package tests with 118 integration tests skipped, plus one OpenAPI build fixture. PostgreSQL and Valkey are unavailable here. Typecheck passed 15 Turbo tasks and the non-mobile build passed eight. The mobile package result is its TypeScript harness. Flutter/Dart and Docker executables are unavailable. The dependency audit still reports two critical, two high and four moderate advisories. Non-mobile lint still executes zero tasks.
+
+Independent review found no Critical, Important or Minor issue in the household authorization changes. Task 3 and the first-release gates remain open. The least-privilege database boundary still requires narrow authentication access and transaction-aware persistent domain repositories. The original handover sections below record the prior baseline and historical CI failures.
+
+Implementation commits are `5571732` for journal isolation, `5c720cc` for daily-operation authorization and `4c24f65` for CI/license tooling. Continue from these increments and inspect current PR checks before repeating historical repairs.
+
 ## 1. Resume from here
 
 **Task 3 is in progress. The project is not ready for release or merge based on the recorded evidence.** Several backend authentication increments are implemented, tested locally, reviewed, committed, and pushed. Production domain persistence, complete authorization/RLS deployment, native-client acceptance, and green CI remain unfinished.
@@ -277,7 +291,7 @@ Task 3 cannot close while its full acceptance and dependent production repositor
 
 - **Task 4:** durable health, finance, daily operations, vault/break-glass, notification/ingest, household/member, and journal repositories; transactional multi-row operations; tenant FK/reference constraints; restart/replica acceptance.
 - **Tasks 4/5 deletion defect:** household cascade DELETE triggers can insert a journal row referencing the already-deleted household, causing FK error `23503`. The RLS fixture uses `TRUNCATE`; it does not prove household deletion. Define deletion/tombstone retention and ordering before exposing the workflow.
-- **Task 5:** tenant-partitioned durable journal/cursors, actual domain mutation application, idempotent push, canonical DTO/routes, correct outbox/page lifecycle, conflict/deletion/full-resync semantics, two-device behavior. Existing default in-memory journal cross-household scoping remains a stop-ship concern.
+- **Task 5:** tenant-partitioned durable journal/cursors, actual domain mutation application, idempotent push, canonical DTO/routes, correct outbox/page lifecycle, conflict/deletion/full-resync semantics, two-device behavior. The December 12 continuation fixes default in-memory journal household scoping. The durable end-to-end gate remains open.
 - **Task 6:** Flutter vault crypto uses an incompatible unauthenticated XOR construction; it is not equivalent to the TypeScript XChaCha20-Poly1305 implementation. Establish a maintained cross-runtime authenticated format/KDF and shared vectors. The proposed 2-of-3 recovery/custodian policy still needs the product decision recorded before implementation.
 - **Task 7:** domain correctness for health/finance/daily operations, idempotency, schedules, integrations, and action-token replay boundaries.
 - **Task 8:** functional Flutter client, local database/codegen, secure credentials, authenticated startup, matching APIs, offline behavior, and real Dart/platform tests.
