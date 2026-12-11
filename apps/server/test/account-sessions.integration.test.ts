@@ -246,4 +246,77 @@ describe.skipIf(!databaseUrl)('Self-service persisted account sessions', () => {
     expect((await revoke(owner.id, guestToken)).status).toBe(403);
     expect((await list()).status).toBe(200);
   });
+
+  it('records bootstrap, passkey login, refresh and logout in durable secret-free auth events', async () => {
+    const active = await login();
+    const nextRefresh = 'next-private-refresh-credential';
+    expect(await repository.refresh(digest(active.refreshToken), digest(nextRefresh))).not.toBeNull();
+    expect(await repository.revokeSession(active.value.id, active.value.userId, active.value.householdId)).toBe(true);
+    const rows = await sql`SELECT household_id, actor_user_id, action, target_resource, target_id, details_json, ip_address
+      FROM audit_logs WHERE target_resource = 'account_session' ORDER BY created_at`;
+    const ownerEvent = rows.find(row => row.target_id === owner.id);
+    const targetEvents = rows.filter(row => row.target_id === active.value.id);
+    expect(ownerEvent).toMatchObject({ household_id: owner.householdId, actor_user_id: owner.userId,
+      action: 'auth.session.created', target_resource: 'account_session', details_json: { method: 'bootstrap' }, ip_address: null });
+    expect(targetEvents.map(row => row.action)).toEqual(['auth.session.created', 'auth.session.refreshed', 'auth.session.revoked']);
+    for (const row of targetEvents) expect(row).toMatchObject({ household_id: owner.householdId, actor_user_id: owner.userId,
+      target_resource: 'account_session', ip_address: null });
+    const serialized = JSON.stringify(rows);
+    expect(serialized).not.toContain(active.refreshToken);
+    expect(serialized).not.toContain(nextRefresh);
+    expect(serialized).not.toContain('private-key-record');
+    expect(serialized).not.toContain('private-credential-id');
+    expect(serialized).not.toMatch(/refresh_hash|public_key|credential_id/i);
+    expect(await repository.revokeSession(active.value.id, active.value.userId, active.value.householdId)).toBe(false);
+    expect((await sql`SELECT count(*)::int AS count FROM audit_logs WHERE target_id = ${active.value.id} AND action = 'auth.session.revoked'`)[0].count).toBe(1);
+  });
+
+  it('rolls back authentication state if its required audit record cannot be written', async () => {
+    await sql.unsafe(`CREATE FUNCTION reject_account_session_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.action = 'auth.session.created' THEN RAISE EXCEPTION 'audit fixture rejection'; END IF; RETURN NEW; END $$`);
+    await sql.unsafe('CREATE TRIGGER reject_account_session_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION reject_account_session_audit()');
+    try {
+      await expect(login()).rejects.toThrow('audit fixture rejection');
+      expect(Number((await sql`SELECT counter FROM auth_credentials WHERE id = ${owner.credentialId}`)[0].counter)).toBe(0);
+      expect((await sql`SELECT count(*)::int AS count FROM auth_sessions`)[0].count).toBe(1);
+      expect((await sql`SELECT count(*)::int AS count FROM audit_logs`)[0].count).toBe(1);
+    } finally {
+      await sql.unsafe('DROP TRIGGER reject_account_session_audit ON audit_logs');
+      await sql.unsafe('DROP FUNCTION reject_account_session_audit()');
+    }
+  });
+
+  it('returns bounded auth history only for an owned session, including after that session is revoked', async () => {
+    const target = await login();
+    await repository.refresh(digest(target.refreshToken), digest('history-refresh-one'));
+    await repository.refresh(digest('history-refresh-one'), digest('history-refresh-two'));
+    expect(await repository.revokeAccountSession(ownerClaims, target.value.id)).toBe('revoked');
+    const path = `/api/v1/auth/sessions/${target.value.id}/events`;
+    const first = await apps[0].request(`${path}?limit=2`, { headers: headers(ownerToken) });
+    expect(first.status).toBe(200);
+    const page = await first.json();
+    expect(page.events).toHaveLength(2);
+    expect(page.nextCursor).toEqual(expect.any(String));
+    const second = await apps[0].request(`${path}?limit=2&cursor=${page.nextCursor}`, { headers: headers(ownerToken) });
+    expect(second.status).toBe(200);
+    const final = await second.json();
+    expect(final.events).toHaveLength(2);
+    expect(final.nextCursor).toBeNull();
+    const all = [...page.events, ...final.events];
+    expect(all.map((event: any) => event.action).sort()).toEqual([
+      'auth.session.created', 'auth.session.refreshed', 'auth.session.refreshed', 'auth.session.revoked',
+    ]);
+    expect(new Set(all.map((event: any) => event.id)).size).toBe(4);
+    expect(JSON.stringify(all)).not.toMatch(/history-refresh|private-|refresh_hash|credential_id|public_key/i);
+    expect((await apps[0].request(`${path}?limit=0`, { headers: headers(ownerToken) })).status).toBe(400);
+    expect((await apps[0].request(`${path}?cursor=${crypto.randomUUID()}`, { headers: headers(ownerToken) })).status).toBe(400);
+    const [person] = await sql`INSERT INTO users (full_name) VALUES ('Foreign') RETURNING id`;
+    await sql`INSERT INTO household_members (household_id,user_id,role) VALUES (${owner.householdId},${person.id},'senior')`;
+    await sql`INSERT INTO auth_credentials (id,user_id,public_key,device_type,backed_up) VALUES ('foreign-history-key',${person.id},'key','singleDevice',false)`;
+    const foreign = await login(owner.householdId, 'foreign-history-key');
+    const denied = await apps[1].request(`${path}`, { headers: headers(foreign.token) });
+    const missing = await apps[1].request(`/api/v1/auth/sessions/${crypto.randomUUID()}/events`, { headers: headers(foreign.token) });
+    expect(denied.status).toBe(404); expect(await denied.json()).toEqual(await missing.json());
+    expect((await apps[0].request(path)).status).toBe(401);
+  });
 });

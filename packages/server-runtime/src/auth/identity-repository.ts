@@ -18,6 +18,13 @@ export interface AccountSessionSummary {
 export interface AccountSessionsPage {
   sessions: AccountSessionSummary[]; nextCursor: string | null;
 }
+export interface AccountSessionAuditEvent {
+  id: string; action: 'auth.session.created' | 'auth.session.refreshed' | 'auth.session.revoked';
+  createdAt: Date; details: Record<string, string>;
+}
+export interface AccountSessionAuditPage {
+  events: AccountSessionAuditEvent[]; nextCursor: string | null;
+}
 export interface BootstrapIdentity {
   userId: string; fullName: string; householdName?: string; householdId?: string;
 }
@@ -56,6 +63,14 @@ export class PostgresIdentityRepository {
   }
   async close(): Promise<void> { if (this.ownsClient) await this.sql.end(); }
 
+  private async auditAccountSession(tx: Db, event: {
+    householdId: string; actorUserId: string; sessionId: string; action: 'auth.session.created' | 'auth.session.refreshed' | 'auth.session.revoked';
+    details?: Record<string, string>;
+  }): Promise<void> {
+    await tx`INSERT INTO audit_logs (household_id,actor_user_id,action,target_resource,target_id,details_json)
+      VALUES (${event.householdId},${event.actorUserId},${event.action},'account_session',${event.sessionId},${tx.json(event.details ?? {})})`;
+  }
+
   async canBootstrap(): Promise<boolean> {
     const [row] = await this.sql`SELECT NOT EXISTS (SELECT 1 FROM auth_credentials) AS allowed`;
     return row.allowed;
@@ -78,11 +93,13 @@ export class PostgresIdentityRepository {
     await tx`INSERT INTO auth_credentials (id, user_id, public_key, counter, transports, device_type, backed_up)
       VALUES (${value.id}, ${value.userId}, ${value.publicKey}, ${value.counter}, ${tx.json(value.transports)}, ${value.deviceType}, ${value.backedUp})`;
   }
-  private async insertSession(tx: Db, userId: string, memberId: string, householdId: string, credentialId: string, refreshHash: string, expiresAt: Date): Promise<AccountSession> {
+  private async insertSession(tx: Db, userId: string, memberId: string, householdId: string, credentialId: string, refreshHash: string, expiresAt: Date, method: 'bootstrap' | 'passkey'): Promise<AccountSession> {
     const [row] = await tx`INSERT INTO auth_sessions (user_id, member_id, household_id, credential_id, refresh_hash, expires_at)
       VALUES (${userId}, ${memberId}, ${householdId}, ${credentialId}, ${refreshHash}, ${expiresAt}) RETURNING id`;
     const result = await this.lookupSession(tx, row.id);
     if (!result) throw new Error('New account session could not be authorized.');
+    await this.auditAccountSession(tx, { householdId, actorUserId: userId, sessionId: result.id,
+      action: 'auth.session.created', details: { method } });
     return result;
   }
   async bootstrap(identity: BootstrapIdentity, key: StoredCredential, refreshHash: string, expiresAt: Date): Promise<AccountSession | null> {
@@ -104,7 +121,7 @@ export class PostgresIdentityRepository {
       const [member] = await tx`INSERT INTO household_members (household_id, user_id, role)
         VALUES (${householdId!}, ${identity.userId}, 'admin') RETURNING id`;
       await this.insertCredential(tx, key);
-      return this.insertSession(tx, identity.userId, member.id, householdId!, key.id, refreshHash, expiresAt);
+      return this.insertSession(tx, identity.userId, member.id, householdId!, key.id, refreshHash, expiresAt, 'bootstrap');
     });
   }
   async registerCredential(payload: SessionPayload, key: StoredCredential): Promise<boolean> {
@@ -126,7 +143,7 @@ export class PostgresIdentityRepository {
         AND (${householdId ?? null}::uuid IS NULL OR household_id = ${householdId ?? null})`;
       if (members.length !== 1) return null;
       await tx`UPDATE auth_credentials SET counter = ${newCounter} WHERE id = ${credentialId}`;
-      return this.insertSession(tx, key.user_id, members[0].id, members[0].household_id, credentialId, refreshHash, expiresAt);
+      return this.insertSession(tx, key.user_id, members[0].id, members[0].household_id, credentialId, refreshHash, expiresAt, 'passkey');
     });
   }
   private async lookupSession(tx: Db, id: string | null = null, refreshHash: string | null = null, lock = false): Promise<AccountSession | null> {
@@ -151,13 +168,20 @@ export class PostgresIdentityRepository {
       const result = await this.lookupSession(tx, null, oldHash, true);
       if (!result) return null;
       await tx`UPDATE auth_sessions SET refresh_hash = ${newHash}, last_used_at = now() WHERE id = ${result.id}`;
+      await this.auditAccountSession(tx, { householdId: result.householdId, actorUserId: result.userId,
+        sessionId: result.id, action: 'auth.session.refreshed' });
       return result;
     });
   }
   async revokeSession(id: string, userId: string, householdId: string): Promise<boolean> {
-    const rows = await this.sql`UPDATE auth_sessions SET revoked_at = now()
-      WHERE id = ${id} AND user_id = ${userId} AND household_id = ${householdId} AND revoked_at IS NULL RETURNING id`;
-    return rows.length === 1;
+    return this.sql.begin(async tx => {
+      const rows = await tx`UPDATE auth_sessions SET revoked_at = clock_timestamp()
+        WHERE id = ${id} AND user_id = ${userId} AND household_id = ${householdId} AND revoked_at IS NULL RETURNING id`;
+      if (rows.length !== 1) return false;
+      await this.auditAccountSession(tx, { householdId, actorUserId: userId, sessionId: id,
+        action: 'auth.session.revoked', details: { reason: 'logout' } });
+      return true;
+    });
   }
   private async currentAccount(tx: Db, payload: SessionPayload): Promise<AccountSession | null> {
     if (payload.role === 'caregiver_guest' || !payload.accountSessionId || !payload.exp || payload.exp * 1000 <= Date.now()) return null;
@@ -194,6 +218,42 @@ export class PostgresIdentityRepository {
       return { sessions, nextCursor: rows.length > options.limit ? sessions[sessions.length - 1].id : null };
     });
   }
+  async listAccountSessionEvents(payload: SessionPayload, sessionId: string, options: { limit: number; cursor?: string }): Promise<AccountSessionAuditPage | 'unauthorized' | 'not-found' | 'invalid-cursor'> {
+    if (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 100) throw new RangeError('Invalid audit page limit.');
+    return this.sql.begin(async tx => {
+      const actor = await this.currentAccount(tx, payload);
+      if (!actor) return 'unauthorized';
+      const [owned] = await tx`SELECT id FROM auth_sessions WHERE id = ${sessionId}
+        AND user_id = ${actor.userId} AND household_id = ${actor.householdId}`;
+      if (!owned) return 'not-found';
+      if (options.cursor) {
+        const [cursor] = await tx`SELECT id FROM audit_logs WHERE id = ${options.cursor} AND target_id = ${sessionId}
+          AND target_resource = 'account_session' AND household_id = ${actor.householdId} AND actor_user_id = ${actor.userId}
+          AND action IN ('auth.session.created','auth.session.refreshed','auth.session.revoked')`;
+        if (!cursor) return 'invalid-cursor';
+      }
+      const rows = await tx`SELECT id, action, created_at, details_json FROM audit_logs
+        WHERE target_resource = 'account_session' AND target_id = ${sessionId}
+          AND household_id = ${actor.householdId} AND actor_user_id = ${actor.userId}
+          AND action IN ('auth.session.created','auth.session.refreshed','auth.session.revoked')
+          AND (${options.cursor ?? null}::uuid IS NULL OR (created_at,id) <
+            (SELECT created_at,id FROM audit_logs WHERE id = ${options.cursor ?? null} AND target_id = ${sessionId}
+              AND target_resource = 'account_session' AND household_id = ${actor.householdId} AND actor_user_id = ${actor.userId}))
+        ORDER BY created_at DESC,id DESC LIMIT ${options.limit + 1}`;
+      const events = rows.slice(0, options.limit).map(row => {
+        const details = row.details_json as Record<string, unknown>;
+        let safeDetails: Record<string, string> = {};
+        if (row.action === 'auth.session.created' && (details?.method === 'bootstrap' || details?.method === 'passkey')) {
+          safeDetails = { method: details.method };
+        } else if (row.action === 'auth.session.revoked' && (details?.reason === 'logout' || details?.reason === 'self_service')) {
+          safeDetails = { reason: details.reason };
+        }
+        return { id: row.id as string, action: row.action as AccountSessionAuditEvent['action'],
+          createdAt: row.created_at as Date, details: safeDetails };
+      });
+      return { events, nextCursor: rows.length > options.limit ? events[events.length - 1].id : null };
+    });
+  }
   async revokeAccountSession(payload: SessionPayload, id: string): Promise<'revoked' | 'not-found' | 'unauthorized'> {
     if (!payload.accountSessionId || payload.role === 'caregiver_guest') return 'unauthorized';
     return this.sql.begin(async tx => {
@@ -203,9 +263,15 @@ export class PostgresIdentityRepository {
         AND id IN (${payload.accountSessionId!},${id}) ORDER BY id FOR UPDATE`;
       const actor = await this.currentAccount(tx, payload);
       if (!actor) return 'unauthorized';
-      const rows = await tx`UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at,clock_timestamp())
-        WHERE id = ${id} AND user_id = ${actor.userId} AND household_id = ${actor.householdId} RETURNING id`;
-      return rows.length === 1 ? 'revoked' : 'not-found';
+      const rows = await tx`UPDATE auth_sessions SET revoked_at = clock_timestamp()
+        WHERE id = ${id} AND user_id = ${actor.userId} AND household_id = ${actor.householdId} AND revoked_at IS NULL RETURNING id`;
+      if (rows.length === 1) {
+        await this.auditAccountSession(tx, { householdId: actor.householdId, actorUserId: actor.userId,
+          sessionId: id, action: 'auth.session.revoked', details: { reason: 'self_service' } });
+        return 'revoked';
+      }
+      const [existing] = await tx`SELECT id FROM auth_sessions WHERE id = ${id} AND user_id = ${actor.userId} AND household_id = ${actor.householdId}`;
+      return existing ? 'revoked' : 'not-found';
     });
   }
   private async currentAdmin(tx: Db, payload: SessionPayload): Promise<AccountSession | null> {
@@ -320,4 +386,4 @@ export class PostgresIdentityRepository {
 }
 
 export type IdentityRepository = Pick<PostgresIdentityRepository,
-  'canBootstrap' | 'account' | 'findCredential' | 'credentials' | 'bootstrap' | 'registerCredential' | 'login' | 'authorize' | 'refresh' | 'revokeSession' | 'listAccountSessions' | 'revokeAccountSession' | 'inviteCaregiver' | 'listCaregiverInvitations' | 'consumeCaregiver' | 'authorizeCaregiver' | 'refreshCaregiver' | 'revokeCaregiverSession' | 'revokeCaregiverInvitation'>;
+  'canBootstrap' | 'account' | 'findCredential' | 'credentials' | 'bootstrap' | 'registerCredential' | 'login' | 'authorize' | 'refresh' | 'revokeSession' | 'listAccountSessions' | 'listAccountSessionEvents' | 'revokeAccountSession' | 'inviteCaregiver' | 'listCaregiverInvitations' | 'consumeCaregiver' | 'authorizeCaregiver' | 'refreshCaregiver' | 'revokeCaregiverSession' | 'revokeCaregiverInvitation'>;

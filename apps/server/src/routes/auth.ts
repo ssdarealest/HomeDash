@@ -28,6 +28,7 @@ const ConsumeSchema = z.object({ token: OpaqueTokenSchema });
 const RefreshSchema = z.object({ refreshToken: OpaqueTokenSchema });
 const InvitationIdSchema = z.object({ id: z.string().uuid() });
 const SessionsQuerySchema = z.object({ limit: z.coerce.number().int().min(1).max(100).default(25), cursor: z.string().uuid().optional() });
+const SessionEventsQuerySchema = z.object({ limit: z.coerce.number().int().min(1).max(100).default(25), cursor: z.string().uuid().optional() });
 
 export function createAuthRouter(opts: AuthRouterOptions) {
   const router = new Hono();
@@ -43,6 +44,21 @@ export function createAuthRouter(opts: AuthRouterOptions) {
       const page = await opts.identityRepository.listAccountSessions(c.get('session' as any) as SessionPayload, c.req.valid('query'));
       if (page === 'unauthorized') return c.json({ error: 'Invalid or expired session' }, 401);
       if (page === 'invalid-cursor') return c.json({ error: 'Invalid session page' }, 400);
+      return c.json(page);
+    });
+
+  router.get('/sessions/:id/events', activeSession, requireRole(['admin', 'senior', 'teen_child']),
+    zValidator('param', InvitationIdSchema, (result, c) => {
+      if (!result.success) return c.json({ error: 'Session not found' }, 404);
+    }), zValidator('query', SessionEventsQuerySchema, (result, c) => {
+      if (!result.success) return c.json({ error: 'Invalid event page' }, 400);
+    }), async c => {
+      if (!opts.identityRepository) return c.json({ error: 'Authentication unavailable' }, 503);
+      const page = await opts.identityRepository.listAccountSessionEvents(c.get('session' as any) as SessionPayload,
+        c.req.valid('param').id, c.req.valid('query'));
+      if (page === 'unauthorized') return c.json({ error: 'Invalid or expired session' }, 401);
+      if (page === 'not-found') return c.json({ error: 'Session not found' }, 404);
+      if (page === 'invalid-cursor') return c.json({ error: 'Invalid event page' }, 400);
       return c.json(page);
     });
 
