@@ -15,8 +15,15 @@ const allowedLicenses = new Set([
   'Unlicense',
 ]);
 
+const packageManager = process.env.npm_execpath || 'pnpm';
+const isJavaScriptEntry = /\.(?:c?js|mjs)$/i.test(packageManager);
+const args = ['licenses', 'list', '--json'];
 const report = JSON.parse(
-  execFileSync('pnpm', ['licenses', 'list', '--json'], { encoding: 'utf8' }),
+  execFileSync(
+    isJavaScriptEntry ? process.execPath : packageManager,
+    isJavaScriptEntry ? [packageManager, ...args] : args,
+    { encoding: 'utf8' },
+  ),
 );
 const unapproved = Object.entries(report)
   .filter(([license, packages]) =>
