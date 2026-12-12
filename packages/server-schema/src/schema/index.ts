@@ -5,3 +5,5 @@ export * from './vault';
 export * from './daily-ops';
 export * from './sync';
 export * from './audit';
+export * from './auth';
+export * from './caregivers';

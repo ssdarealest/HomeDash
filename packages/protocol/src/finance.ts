@@ -45,7 +45,7 @@ export const UtilityBillCreateSchema = z.object({
   householdId: z.string().uuid(),
   providerName: z.string().min(1).max(120),
   billType: BillTypeSchema,
-  amountCents: z.number().int().positive(),
+  amountCents: z.number().int().safe().positive(),
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   billingPeriodStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   billingPeriodEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),

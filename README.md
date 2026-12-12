@@ -108,8 +108,8 @@ HomeDash/
 
 ### Prerequisites
 
-- **Node.js** >= 20.0.0 (or **Bun** >= 1.1.0)
-- **pnpm** >= 10.0.0 (`npm i -g pnpm`)
+- **Node.js** 24.22.2 and **pnpm** 11.5.2 for workspace checks
+- **Bun** for the server and provisioning commands
 - **Docker** & **Docker Compose**
 
 ### 1. Clone & Install Dependencies
@@ -123,13 +123,17 @@ pnpm install
 
 ### 2. Environment Configuration
 
-Copy the example environment configuration:
+Copy the example configuration for Compose interpolation.
 
 ```bash
 cp .env.example .env
 ```
 
-Adjust secrets in `.env` as needed (e.g., `JWT_SECRET`, `POSTGRES_PASSWORD`, `S3_SECRET_KEY`).
+Set independent secrets in `.env` and keep it for Compose. For local server processes, create `.env.migration` and `.env.runtime` separately.
+
+Put only `MIGRATION_DATABASE_URL`, `AUTH_DATABASE_PASSWORD` and `RUNTIME_DATABASE_PASSWORD` in `.env.migration`. Choose distinct application passwords of at least 32 characters. The development Compose database uses `postgres://homedash:homedash_secret_password@localhost:5432/homedash` for the migration owner.
+
+Put `AUTH_DATABASE_URL`, `DATABASE_URL` and the remaining server settings from `.env.example` in `.env.runtime`. Exclude `MIGRATION_DATABASE_URL`, `POSTGRES_PASSWORD` and both provisioning password variables. Use the fixed login names `homedash_app_auth` and `homedash_app_runtime`, match their chosen passwords and percent-encode passwords in URLs. Set database hosts, `VALKEY_URL` and `MINIO_ENDPOINT` to `localhost` for local infrastructure. Set `NODE_ENV=development` and use the development MinIO credentials from `deploy/docker-compose.dev.yml`.
 
 ### 3. Spin Up Infrastructure with Docker
 
@@ -139,24 +143,18 @@ For local development dependencies (PostgreSQL 17, Valkey 8, MinIO S3):
 docker compose -f deploy/docker-compose.dev.yml up -d
 ```
 
-### 4. Run Database Migrations & Seed Data
+### 4. Run Database Migrations and Provision Logins
 
 ```bash
-# Run PostgreSQL schema migrations, RLS policies, and CDC triggers
-pnpm -F @homedash/server-schema db:migrate
-
-# Seed development household and role test fixtures
-pnpm -F @homedash/server-schema db:seed
+bun --no-env-file --env-file=.env.migration packages/server-schema/src/provision.ts
 ```
+
+Provisioning installs migrations and creates or rotates the two restricted application logins. The migration owner is the third database login. Existing unsafe roles cause provisioning to fail. Server startup validates both application connections and rejects unsafe privileges. Keep migration credentials out of the parent shell used to start the server.
 
 ### 5. Start Development Server
 
 ```bash
-# Start backend server in watch mode
-pnpm -F @homedash/server dev
-
-# Or run full monorepo development pipeline
-pnpm dev
+bun --no-env-file --env-file=.env.runtime --watch apps/server/src/index.ts
 ```
 
 The API server runs on `http://localhost:3000`.

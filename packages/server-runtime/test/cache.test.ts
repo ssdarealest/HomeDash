@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { InMemoryCacheClient, ValkeyCacheClient } from '../src/cache/valkey';
 
 describe('Valkey / Cache Client Adapter', () => {
@@ -29,5 +29,32 @@ describe('Valkey / Cache Client Adapter', () => {
     expect(client).toBeDefined();
     expect(typeof client.get).toBe('function');
     expect(typeof client.set).toBe('function');
+  });
+});
+
+
+describe('Atomic single-use cache reservations', () => {
+  it('admits exactly one concurrent claimant', async () => {
+    const cache = new InMemoryCacheClient();
+    const results = await Promise.all(Array.from({ length: 20 }, () => cache.setIfAbsent('once', '1', 60)));
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await cache.get('once')).toBe('1');
+  });
+
+  it('allows a new claimant at the expiry boundary', async () => {
+    vi.useFakeTimers();
+    try {
+      const cache = new InMemoryCacheClient();
+      expect(await cache.setIfAbsent('once', 'first', 1)).toBe(true);
+      vi.advanceTimersByTime(1000);
+      expect(await cache.setIfAbsent('once', 'second', 1)).toBe(true);
+      expect(await cache.get('once')).toBe('second');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([0, -1, 1.5, NaN, Infinity])('refuses invalid reservation TTL %s', async ttl => {
+    const cache = new InMemoryCacheClient();
+    await expect(cache.setIfAbsent('once', 'value', ttl)).rejects.toThrow();
+    expect(await cache.get('once')).toBeNull();
   });
 });

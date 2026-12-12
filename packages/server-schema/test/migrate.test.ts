@@ -20,6 +20,14 @@ describe('Database Migration Pipeline & Seeding', () => {
     expect(typeof runMigrations).toBe('function');
   });
 
+  it('does not embed a database fallback in the migration or Drizzle configuration', () => {
+    const migration = readFileSync(join(rootDir, 'src', 'migrate.ts'), 'utf-8');
+    const drizzleConfig = readFileSync(join(rootDir, 'drizzle.config.ts'), 'utf-8');
+
+    expect(migration).not.toContain('homedash_secret_password');
+    expect(drizzleConfig).not.toContain('homedash_secret_password');
+  });
+
   it('should execute seedDefaultHousehold against mock database interface', async () => {
     expect(typeof seedDefaultHousehold).toBe('function');
 

@@ -3,6 +3,10 @@ import {
   FinanceTransactionCreate,
   UtilityBillCreate,
 } from '@homedash/protocol';
+import {
+  InMemoryUtilityBillRepository,
+  type UtilityBillRepository,
+} from './repositories/utility-bill-repository';
 
 export interface FinanceAccountRecord {
   id: string;
@@ -46,16 +50,18 @@ export interface UtilityBillRecord {
 
 export interface FinanceServiceOptions {
   getHouseholdCompanionSecret?: (householdId: string) => Promise<string | null>;
+  utilityBillRepository?: UtilityBillRepository;
 }
 
 export class FinanceService {
   private accounts = new Map<string, FinanceAccountRecord>();
   private transactions = new Map<string, FinanceTransactionRecord>();
-  private bills = new Map<string, UtilityBillRecord>();
+  private utilityBillRepository: UtilityBillRepository;
   private options: FinanceServiceOptions;
 
   constructor(opts?: FinanceServiceOptions) {
     this.options = opts || {};
+    this.utilityBillRepository = opts?.utilityBillRepository ?? new InMemoryUtilityBillRepository();
   }
 
   async getCompanionSecret(householdId: string): Promise<string | null> {
@@ -162,9 +168,7 @@ export class FinanceService {
     householdId: string,
     billType?: string
   ): Promise<UtilityBillRecord[]> {
-    return Array.from(this.bills.values()).filter(
-      (b) => b.householdId === householdId && (!billType || b.billType === billType)
-    );
+    return this.utilityBillRepository.getBills(householdId, billType);
   }
 
   async createUtilityBill(input: UtilityBillCreate): Promise<{
@@ -174,7 +178,7 @@ export class FinanceService {
     historicalAverageCents?: number;
   }> {
     // Calculate historical average for bills of same billType and provider
-    const existing = Array.from(this.bills.values()).filter(
+    const existing = (await this.utilityBillRepository.getBills(input.householdId, input.billType)).filter(
       (b) =>
         b.householdId === input.householdId &&
         b.billType === input.billType &&
@@ -196,22 +200,7 @@ export class FinanceService {
       }
     }
 
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
-    const bill: UtilityBillRecord = {
-      id,
-      householdId: input.householdId,
-      providerName: input.providerName,
-      billType: input.billType,
-      amountCents: input.amountCents,
-      dueDate: input.dueDate,
-      billingPeriodStart: input.billingPeriodStart,
-      billingPeriodEnd: input.billingPeriodEnd,
-      status: 'detected',
-      createdAt: now,
-      updatedAt: now,
-    };
-    this.bills.set(id, bill);
+    const bill = await this.utilityBillRepository.createBill(input);
 
     return {
       bill,

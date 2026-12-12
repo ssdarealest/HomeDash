@@ -1,0 +1,229 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node:
+    name: Node build, tests, and static checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.2
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build TypeScript packages
+        run: pnpm exec turbo run build --filter='!@homedash/mobile'
+      - name: Run tests with isolated performance budgets
+        run: node node_modules/turbo/bin/turbo run test --concurrency=1 -- --fileParallelism=false
+      - name: Lint TypeScript packages
+        run: pnpm exec turbo run lint --filter='!@homedash/mobile'
+      - run: pnpm typecheck
+
+  flutter:
+    name: Flutter format, analyze, test, and Android build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.2
+          run_install: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: apps/mobile/pubspec.yaml
+          cache: true
+          pub-cache: true
+      - name: Resolve Flutter dependencies
+        working-directory: apps/mobile
+        run: flutter pub get
+      - name: Verify deterministic Drift generation
+        working-directory: apps/mobile
+        run: |
+          pnpm codegen
+          first_hash="$(sha256sum lib/data/database/app_database.g.dart | cut -d ' ' -f 1)"
+          pnpm codegen
+          second_hash="$(sha256sum lib/data/database/app_database.g.dart | cut -d ' ' -f 1)"
+          test "$first_hash" = "$second_hash"
+      - name: Check Dart formatting
+        working-directory: apps/mobile
+        run: pnpm format:check
+      - name: Analyze Dart sources
+        working-directory: apps/mobile
+        run: pnpm lint
+      - name: Run Dart unit tests
+        working-directory: apps/mobile
+        run: pnpm test:flutter
+      - name: Build Android APK
+        working-directory: apps/mobile
+        run: pnpm build
+
+  dependency-audit:
+    name: Dependency audit and license allowlist
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.2
+          run_install: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:licenses:test
+      - run: pnpm audit --audit-level=high
+      - run: pnpm check:licenses
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
+
+  postgres-integration:
+    name: PostgreSQL integration
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: homedash
+          POSTGRES_USER: homedash
+          POSTGRES_PASSWORD: homedash_secret_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U homedash -d homedash"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.2
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Exercise PostgreSQL connectivity
+        env:
+          DATABASE_URL: postgres://homedash:homedash_secret_password@localhost:5432/homedash
+          POSTGRES_TEST_URL: postgres://homedash:homedash_secret_password@localhost:5432/homedash
+        run: |
+          pnpm --filter @homedash/server-schema test:integration
+          pnpm --filter @homedash/server test:passkeys
+          pnpm --filter @homedash/server test:caregivers
+          pnpm --filter @homedash/server test:sessions
+          pnpm --filter @homedash/server test:rls
+          pnpm --filter @homedash/server exec vitest run test/identity-boundary.integration.test.ts test/database-startup.integration.test.ts test/identity-expiry.integration.test.ts --fileParallelism=false
+          pnpm --filter @homedash/server exec vitest run test/utility-bills.integration.test.ts --fileParallelism=false
+          pnpm --filter @homedash/server-schema exec vitest run test/provision.integration.test.ts --fileParallelism=false
+
+  valkey-integration:
+    name: Valkey integration
+    runs-on: ubuntu-24.04
+    services:
+      valkey:
+        image: valkey/valkey:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.2
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Exercise Valkey cache roundtrip
+        env:
+          VALKEY_URL: redis://localhost:6379
+        run: |
+          pnpm --filter @homedash/server-runtime test:integration
+          pnpm --filter @homedash/server test:integration
+          pnpm --filter @homedash/server-runtime test:rate-limits
+          pnpm --filter @homedash/server test:rate-limits
+
+  compose-smoke:
+    name: Docker Compose infrastructure smoke
+    runs-on: ubuntu-24.04
+    env:
+      POSTGRES_PASSWORD: ci-owner-password-with-at-least-32-characters
+      MIGRATION_DATABASE_URL: postgres://homedash:ci-owner-password-with-at-least-32-characters@postgres:5432/homedash
+      AUTH_DATABASE_PASSWORD: ci-auth-password-with-at-least-32-characters
+      RUNTIME_DATABASE_PASSWORD: ci-runtime-password-with-at-least-32-characters
+      AUTH_DATABASE_URL: postgres://homedash_app_auth:ci-auth-password-with-at-least-32-characters@postgres:5432/homedash
+      DATABASE_URL: postgres://homedash_app_runtime:ci-runtime-password-with-at-least-32-characters@postgres:5432/homedash
+      MINIO_ACCESS_KEY: homedash-ci-storage
+      MINIO_SECRET_KEY: ci-storage-password-with-at-least-32-characters
+      WEBAUTHN_RP_ID: localhost
+      WEBAUTHN_ORIGIN: http://localhost:3000
+      CORS_ORIGINS: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate disposable signing key
+        run: |
+          JWT_SECRET="$(openssl rand -hex 32)"
+          echo "::add-mask::$JWT_SECRET"
+          echo "JWT_SECRET=$JWT_SECRET" >> "$GITHUB_ENV"
+      - name: Build pinned MinIO source image
+        run: docker compose -f deploy/docker-compose.dev.yml build minio
+      - name: Start development services
+        run: docker compose -f deploy/docker-compose.dev.yml up --detach --wait --wait-timeout 120
+      - name: Smoke test PostgreSQL, Valkey, and MinIO
+        run: |
+          docker compose -f deploy/docker-compose.dev.yml exec -T postgres pg_isready -U homedash -d homedash
+          test "$(docker compose -f deploy/docker-compose.dev.yml exec -T valkey valkey-cli ping)" = PONG
+          curl --fail --retry 10 --retry-connrefused --retry-delay 2 http://localhost:9000/minio/health/live
+      - name: Verify production migration and server startup
+        run: |
+          docker compose -p homedash-ci -f deploy/docker-compose.yml up --build --detach --wait --wait-timeout 180 server
+          docker compose -p homedash-ci -f deploy/docker-compose.yml exec -T server wget -qO- http://localhost:3000/health
+      - name: Show production startup logs
+        if: failure()
+        run: docker compose -p homedash-ci -f deploy/docker-compose.yml logs --no-color --tail 100
+      - name: Stop production services
+        if: always()
+        run: docker compose -p homedash-ci -f deploy/docker-compose.yml down --volumes --remove-orphans
+      - name: Stop development services
+        if: always()
+        run: docker compose -f deploy/docker-compose.dev.yml down --volumes --remove-orphans

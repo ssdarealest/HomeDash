@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import {
   MedicationTakeSchema,
@@ -10,6 +10,9 @@ import {
 import {
   authMiddleware,
   HealthService,
+  AuthorizedHealthService,
+  AccessDeniedError,
+  type SessionPayload,
 } from '@homedash/server-runtime';
 import { z } from 'zod';
 
@@ -41,12 +44,17 @@ const CaregiverShiftCreateInputSchema = z.object({
 export function createHealthRouter(opts: HealthRouterOptions) {
   const router = new Hono();
   const { healthService, jwtSecret } = opts;
+  const health = (c: Context) => new AuthorizedHealthService(healthService, c.get('session' as any) as SessionPayload);
+  router.onError((error, c) => {
+    if (error instanceof AccessDeniedError) return c.json({ error: error.message }, 403);
+    throw error;
+  });
 
   router.use('*', authMiddleware(jwtSecret));
 
   // Assert session household matches query if provided
   router.use('*', async (c, next) => {
-    const session = c.get('session' as any);
+    const session = c.get('session' as any) as SessionPayload;
     const queryHouseholdId = c.req.query('householdId');
     if (queryHouseholdId && session && queryHouseholdId !== session.householdId) {
       return c.json({ error: 'Forbidden: household mismatch' }, 403);
@@ -56,9 +64,7 @@ export function createHealthRouter(opts: HealthRouterOptions) {
 
   // --- Medications ---
   router.get('/medications', async (c) => {
-    const session = c.get('session' as any);
-    const householdId = session.householdId;
-    const meds = await healthService.getMedications(householdId);
+    const meds = await health(c).getMedications(c.req.query('patientMemberId'));
     return c.json(meds);
   });
 
@@ -68,12 +74,8 @@ export function createHealthRouter(opts: HealthRouterOptions) {
       if (!result.success) return c.json({ error: 'Validation failed', issues: result.error.issues }, 400);
     }),
     async (c) => {
-      const session = c.get('session' as any);
       const data = c.req.valid('json');
-      if (data.householdId !== session.householdId) {
-        return c.json({ error: 'Forbidden: household mismatch' }, 403);
-      }
-      const med = await healthService.createMedication(data);
+      const med = await health(c).createMedication(data);
       return c.json(med, 201);
     }
   );
@@ -85,14 +87,9 @@ export function createHealthRouter(opts: HealthRouterOptions) {
     }),
     async (c) => {
       const id = c.req.param('id');
-      const session = c.get('session' as any);
-      const med = await healthService.getMedication(id);
-      if (!med) return c.json({ error: 'Medication not found' }, 404);
-      if (med.householdId !== session.householdId) {
-        return c.json({ error: 'Forbidden: household mismatch' }, 403);
-      }
       const data = c.req.valid('json');
-      const result = await healthService.takeMedication(id, session?.userId, data);
+      const result = await health(c).takeMedication(id, data);
+      if (!result) return c.json({ error: 'Medication not found' }, 404);
       return c.json(result);
     }
   );
@@ -104,31 +101,22 @@ export function createHealthRouter(opts: HealthRouterOptions) {
     }),
     async (c) => {
       const id = c.req.param('id');
-      const session = c.get('session' as any);
-      const med = await healthService.getMedication(id);
-      if (!med) return c.json({ error: 'Medication not found' }, 404);
-      if (med.householdId !== session.householdId) {
-        return c.json({ error: 'Forbidden: household mismatch' }, 403);
-      }
       const data = c.req.valid('json');
-      const result = await healthService.snoozeMedication(id, session?.userId, data.snoozeMinutes);
+      const result = await health(c).snoozeMedication(id, data.snoozeMinutes);
+      if (!result) return c.json({ error: 'Medication not found' }, 404);
       return c.json(result);
     }
   );
 
   router.get('/medications/logs', async (c) => {
-    const session = c.get('session' as any);
-    const householdId = session.householdId;
     const medicationId = c.req.query('medicationId');
-    const logs = await healthService.getMedicationLogs(householdId, medicationId);
+    const logs = await health(c).getMedicationLogs(medicationId);
     return c.json(logs);
   });
 
   // --- Caregiver Shifts ---
   router.get('/shifts', async (c) => {
-    const session = c.get('session' as any);
-    const householdId = session.householdId;
-    const shifts = await healthService.getShifts(householdId);
+    const shifts = await health(c).getShifts(c.req.query('patientMemberId'));
     return c.json(shifts);
   });
 
@@ -138,12 +126,8 @@ export function createHealthRouter(opts: HealthRouterOptions) {
       if (!result.success) return c.json({ error: 'Validation failed', issues: result.error.issues }, 400);
     }),
     async (c) => {
-      const session = c.get('session' as any);
       const data = c.req.valid('json');
-      if (data.householdId !== session.householdId) {
-        return c.json({ error: 'Forbidden: household mismatch' }, 403);
-      }
-      const shift = await healthService.createShift(data);
+      const shift = await health(c).createShift(data);
       return c.json(shift, 201);
     }
   );
@@ -155,36 +139,26 @@ export function createHealthRouter(opts: HealthRouterOptions) {
     }),
     async (c) => {
       const id = c.req.param('id');
-      const session = c.get('session' as any);
       const { targetMemberId, notes } = c.req.valid('json');
-      const result = await healthService.swapShift(id, targetMemberId, notes);
+      const result = await health(c).swapShift(id, targetMemberId, notes);
       if (!result) return c.json({ error: 'Shift not found' }, 404);
-      if (result.householdId !== session.householdId) {
-        return c.json({ error: 'Forbidden: household mismatch' }, 403);
-      }
       return c.json(result);
     }
   );
 
   router.post('/shifts/:id/checkin', async (c) => {
     const id = c.req.param('id');
-    const session = c.get('session' as any);
     const body = await c.req.json().catch(() => ({}));
-    const result = await healthService.checkinShift(id, body?.notes);
+    const result = await health(c).checkinShift(id, body?.notes);
     if (!result) return c.json({ error: 'Shift not found' }, 404);
-    if (result.householdId !== session.householdId) {
-      return c.json({ error: 'Forbidden: household mismatch' }, 403);
-    }
     return c.json(result);
   });
 
   // --- Vitals ---
   router.get('/vitals', async (c) => {
-    const session = c.get('session' as any);
-    const householdId = session.householdId;
     const memberId = c.req.query('memberId');
     const vitalType = c.req.query('vitalType');
-    const records = await healthService.getVitals(householdId, memberId, vitalType);
+    const records = await health(c).getVitals(memberId, vitalType);
     return c.json(records);
   });
 
@@ -194,34 +168,29 @@ export function createHealthRouter(opts: HealthRouterOptions) {
       if (!result.success) return c.json({ error: 'Validation failed', issues: result.error.issues }, 400);
     }),
     async (c) => {
-      const session = c.get('session' as any);
       const data = c.req.valid('json');
-      if (data.householdId !== session.householdId) {
-        return c.json({ error: 'Forbidden: household mismatch' }, 403);
-      }
-      const record = await healthService.logVitals(data);
+      const record = await health(c).logVitals(data);
       return c.json(record, 201);
     }
   );
 
   router.get('/vitals/trends', async (c) => {
-    const session = c.get('session' as any);
-    const householdId = session.householdId;
-    const memberId = c.req.query('memberId');
+    const session = c.get('session' as any) as SessionPayload;
+    const memberId = c.req.query('memberId') ?? (session.role === 'caregiver_guest' ? session.patientMemberId : undefined);
     const vitalType = c.req.query('vitalType');
+    // Construct the service first so a missing caregiver scope fails closed.
+    const access = health(c);
     if (!memberId || !vitalType) {
       return c.json({ error: 'memberId and vitalType are required' }, 400);
     }
-    const trends = await healthService.getVitalsTrends(householdId, memberId, vitalType);
+    const trends = await access.getVitalsTrends(memberId, vitalType);
     return c.json(trends);
   });
 
   // --- Allergies ---
   router.get('/allergies', async (c) => {
-    const session = c.get('session' as any);
-    const householdId = session.householdId;
     const memberId = c.req.query('memberId');
-    const allergies = await healthService.getAllergies(householdId, memberId);
+    const allergies = await health(c).getAllergies(memberId);
     return c.json(allergies);
   });
 
@@ -231,12 +200,8 @@ export function createHealthRouter(opts: HealthRouterOptions) {
       if (!result.success) return c.json({ error: 'Validation failed', issues: result.error.issues }, 400);
     }),
     async (c) => {
-      const session = c.get('session' as any);
       const data = c.req.valid('json');
-      if (data.householdId !== session.householdId) {
-        return c.json({ error: 'Forbidden: household mismatch' }, 403);
-      }
-      const allergy = await healthService.createAllergy(data);
+      const allergy = await health(c).createAllergy(data);
       return c.json(allergy, 201);
     }
   );

@@ -1,23 +1,37 @@
 import { createApp } from './app';
-import { runMigrations } from '@homedash/server-schema/migrate';
+import postgres from 'postgres';
+import { ValkeyCacheClient, PostgresIdentityRepository } from '@homedash/server-runtime';
+import { loadServerConfig } from './config';
+import { createRequestHandler } from './request-handler';
+import { validateDatabaseConnections } from './database-startup';
 
-const app = createApp();
-const port = parseInt(process.env.PORT || '3000', 10);
-const databaseUrl = process.env.DATABASE_URL;
-
-if (databaseUrl && process.env.NODE_ENV === 'production') {
-  console.log('[Family OS] Running database schema migrations and RLS policies...');
-  try {
-    await runMigrations(databaseUrl);
-    console.log('[Family OS] Database migrations applied successfully.');
-  } catch (err) {
-    console.error('[Family OS] Migration failed on startup:', err);
-  }
+const config = loadServerConfig();
+const runtimePool = postgres(config.databaseUrl, { max: 10 });
+const authPool = postgres(config.authDatabaseUrl, { max: 10 });
+try {
+  await validateDatabaseConnections(runtimePool, authPool);
+} catch (error) {
+  await Promise.allSettled([runtimePool.end(), authPool.end()]);
+  throw error;
 }
+const identityRepository = new PostgresIdentityRepository(authPool);
+const app = createApp({
+  jwtSecret: config.jwtSecret,
+  authCache: new ValkeyCacheClient(config.valkeyUrl),
+  identityRepository,
+  runtimeDatabase: runtimePool,
+  bootstrapSecret: config.bootstrapSecret,
+  rpName: config.webauthn.rpName,
+  webauthnOrigin: config.webauthn.origin,
+  rpId: config.webauthn.rpId,
+  corsOrigins: config.corsOrigins,
+  isReady: () => true,
+});
+const port = config.port;
 
 console.log(`[Family OS] Backend API server running on port ${port}`);
 
 export default {
   port,
-  fetch: app.fetch,
+  fetch: createRequestHandler(app),
 };

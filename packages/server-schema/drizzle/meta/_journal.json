@@ -8,6 +8,48 @@
       "when": 1794920365150,
       "tag": "0000_absent_bloodstorm",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796296673528,
+      "tag": "0001_woozy_gamma_corps",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796299515733,
+      "tag": "0002_amused_kat_farrell",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796305552169,
+      "tag": "0003_versioned_rls_context",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796738289741,
+      "tag": "0004_demonic_nehzno",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797033600000,
+      "tag": "0005_identity_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797120000000,
+      "tag": "0006_runtime_journal_sequence",
+      "breakpoints": true
     }
   ]
 }
