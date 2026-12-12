@@ -12,3 +12,5 @@ export * from './vault-break-glass-service';
 export * from './bot-notification-dispatcher';
 export * from './authorization';
 export * from './authorized-health-service';
+export * from './repositories/utility-bill-repository';
+export * from './repositories/postgres-utility-bill-repository';

@@ -146,6 +146,8 @@ These findings set the implementation order and must have regression tests befor
 
 ### Task 4: Connect server services to durable PostgreSQL repositories
 
+**Utility bill continuation (December 11, 2026, Asia/Bangkok):** Production bill create/list now use an injected request-bound PostgreSQL repository after current-session authentication, with automatic CDC in the same RLS transaction. Migration `0006` grants narrowly scoped journal sequence USAGE and startup rejects missing or excess sequence authority. Existing isolated FinanceService callers retain an in-memory bill adapter. Restricted-login HTTP tests cover fresh-instance persistence, tenant isolation, concurrent pooled requests, existing roles, revoked/expired authority, soft deletes, date/amount validation, CDC failure and expiry during a blocked insert. The complete local suite passed 545 package tests with 11 Valkey-dependent cases skipped, plus one OpenAPI fixture, on Node 24.22.2 and PostgreSQL 17.7. Typecheck passed 15 tasks, backend builds passed eight and schema generation reports no drift. Concurrent spike checks retain READ COMMITTED history semantics. Remaining domain repositories, atomic cross-domain workflows, ordinary-role policy details, authority/write ordering and durable HTTP sync remain open.
+
 **Outcome:** API behavior survives restarts and multiple server replicas, with transactional updates and enforced tenant constraints.
 
 **Primary files:** packages/server-runtime/src/*-service.ts, packages/server-runtime/src/repositories, packages/server-runtime/src/db, packages/server-schema/src/schema, apps/server/src/app.ts, apps/server/src/index.ts.

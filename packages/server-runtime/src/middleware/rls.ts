@@ -40,7 +40,15 @@ export async function withRlsTransaction<T>(pool: postgres.Sql, session: Session
       set_config('app.current_caregiver_actions',${JSON.stringify(scope.caregiverActions ?? [])},true),
       set_config('app.session_expires_at',${new Date(scope.exp*1000).toISOString()},true)`;
     checkDeadline(scope.exp);
-    const value = await work(tx);
+    let value: T;
+    try {
+      value = await work(tx);
+    } catch (error) {
+      // A statement may fail its expiry RLS guard after waiting on a lock.
+      // Report the expired session consistently after the transaction rolls back.
+      checkDeadline(scope.exp);
+      throw error;
+    }
     checkDeadline(scope.exp);
     return value;
   });

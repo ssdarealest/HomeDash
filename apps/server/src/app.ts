@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import type postgres from 'postgres';
 import { cors } from 'hono/cors';
 import { zValidator } from '@hono/zod-validator';
 import {
@@ -39,6 +40,7 @@ export interface AppOptions {
   jwtSecret?: string;
   authCache?: CacheClient;
   identityRepository?: IdentityRepository;
+  runtimeDatabase?: postgres.Sql;
   bootstrapSecret?: string;
   webauthnOrigin?: string;
   rpName?: string;
@@ -64,6 +66,9 @@ export function createApp(opts?: AppOptions) {
   }
   const authCache = opts?.authCache ?? new InMemoryCacheClient();
   const identityRepository = opts?.identityRepository;
+  if (opts?.runtimeDatabase && !identityRepository) {
+    throw new Error('A persisted identity repository is required with the runtime database.');
+  }
   const sessionAuthority = identityRepository
     ? async (session: import('@homedash/server-runtime').SessionPayload) => identityRepository.authorize(session)
     : undefined;
@@ -210,6 +215,7 @@ export function createApp(opts?: AppOptions) {
   const financeRouter = createFinanceRouter({
     financeService,
     jwtSecret,
+    runtimeDatabase: opts?.runtimeDatabase,
   });
   app.route('/api/v1/finance', financeRouter);
 

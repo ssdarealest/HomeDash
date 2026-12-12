@@ -19,6 +19,7 @@ const app = createApp({
   jwtSecret: config.jwtSecret,
   authCache: new ValkeyCacheClient(config.valkeyUrl),
   identityRepository,
+  runtimeDatabase: runtimePool,
   bootstrapSecret: config.bootstrapSecret,
   rpName: config.webauthn.rpName,
   webauthnOrigin: config.webauthn.origin,

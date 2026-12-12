@@ -56,6 +56,71 @@ describe.skipIf(!databaseUrl)('Database startup credential validation', () => {
     await expect(validate()).resolves.toBeUndefined();
   });
 
+  it('provisions journal allocation without sequence read or reset privileges', async () => {
+    await expect(runtime.sql`SELECT nextval('public.sync_changes_id_seq')::text AS id`)
+      .resolves.toEqual([{ id: '1' }]);
+    const [runtimePrivileges] = await runtime.sql`SELECT
+      has_sequence_privilege(current_user,'public.sync_changes_id_seq','USAGE') AS usage,
+      has_sequence_privilege(current_user,'public.sync_changes_id_seq','SELECT') AS select,
+      has_sequence_privilege(current_user,'public.sync_changes_id_seq','UPDATE') AS update`;
+    expect(runtimePrivileges).toEqual({ usage: true, select: false, update: false });
+    const [authPrivileges] = await authenticator.sql`SELECT
+      has_sequence_privilege(current_user,'public.sync_changes_id_seq','USAGE,SELECT,UPDATE') AS access`;
+    expect(authPrivileges.access).toBe(false);
+    await expect(runtime.sql`SELECT last_value FROM public.sync_changes_id_seq`).rejects.toMatchObject({ code: '42501' });
+    await expect(runtime.sql`SELECT setval('public.sync_changes_id_seq',100)`).rejects.toMatchObject({ code: '42501' });
+    await expect(authenticator.sql`SELECT nextval('public.sync_changes_id_seq')`).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('rejects a missing runtime journal allocation privilege', async () => {
+    await rejectsChange(
+      () => owner`REVOKE USAGE ON SEQUENCE public.sync_changes_id_seq FROM homedash_runtime`,
+      () => owner`GRANT USAGE ON SEQUENCE public.sync_changes_id_seq TO homedash_runtime`,
+    );
+  });
+
+  it.each(['SELECT', 'UPDATE'])('rejects extra runtime journal sequence %s privileges', async privilege => {
+    await rejectsChange(
+      () => owner`GRANT ${owner.unsafe(privilege)} ON SEQUENCE public.sync_changes_id_seq TO ${owner(runtimeRole)}`,
+      () => owner`REVOKE ${owner.unsafe(privilege)} ON SEQUENCE public.sync_changes_id_seq FROM ${owner(runtimeRole)}`,
+    );
+  });
+
+  it.each(['USAGE', 'SELECT', 'UPDATE'])('rejects authenticator journal sequence %s privileges', async privilege => {
+    await rejectsChange(
+      () => owner`GRANT ${owner.unsafe(privilege)} ON SEQUENCE public.sync_changes_id_seq TO ${owner(authRole)}`,
+      () => owner`REVOKE ${owner.unsafe(privilege)} ON SEQUENCE public.sync_changes_id_seq FROM ${owner(authRole)}`,
+    );
+  });
+
+  it('rejects privileges on other application sequences and sequence ownership', async () => {
+    const [sequence] = await owner`SELECT pg_get_userbyid(relowner) AS owner
+      FROM pg_class WHERE oid='public.sync_changes_id_seq'::regclass`;
+    await owner`CREATE SEQUENCE public.startup_extra_sequence`;
+    await owner`CREATE SEQUENCE auth_private.sync_changes_id_seq`;
+    try {
+      for (const name of ['public.startup_extra_sequence', 'auth_private.sync_changes_id_seq']) {
+        const identifier = owner(name);
+        for (const role of [runtimeRole, authRole]) {
+          for (const privilege of ['USAGE', 'SELECT', 'UPDATE']) {
+            await rejectsChange(
+              () => owner`GRANT ${owner.unsafe(privilege)} ON SEQUENCE ${identifier} TO ${owner(role)}`,
+              () => owner`REVOKE ${owner.unsafe(privilege)} ON SEQUENCE ${identifier} FROM ${owner(role)}`,
+            );
+          }
+        }
+      }
+      for (const role of [runtimeRole, authRole]) {
+        await rejectsChange(
+          () => owner`ALTER SEQUENCE public.startup_extra_sequence OWNER TO ${owner(role)}`,
+          () => owner`ALTER SEQUENCE public.startup_extra_sequence OWNER TO ${owner(sequence.owner)}`,
+        );
+      }
+    } finally {
+      await owner`DROP SEQUENCE public.startup_extra_sequence,auth_private.sync_changes_id_seq`;
+    }
+  });
+
   it('rejects owner credentials, a shared effective identity and swapped deployment groups', async () => {
     for (const [domain, auth] of [
       [owner, authenticator.sql], [runtime.sql, owner], [runtime.sql, runtime.sql],

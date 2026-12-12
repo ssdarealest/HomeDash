@@ -1,0 +1,16 @@
+# Utility bill persistence implementation plan
+
+Continue Tasks 3 and 4 of REWORK_PLAN.md on the existing refactor branch. Utility bill create/list is the first independent production domain flow. Preserve the current admin, senior and teen behavior and the existing response fields and spike threshold. Other finance operations have daily-ops and ingest dependencies.
+
+Use an injected utility bill repository in FinanceService, retaining an in-memory adapter for existing isolated callers. The two bill HTTP methods construct their repository from the active authenticated RLS transaction when a runtime database is supplied. Production supplies its existing validated runtime pool. Requiring a persisted identity repository alongside that pool ensures scope comes from current authentication. Account, transaction, ingest and daily-ops service integration proceeds in later increments.
+
+The PostgreSQL repository reads non-deleted history and inserts the bill in the same request transaction. It normalizes dates, bigint values and nullable fields to the current API representation. The existing trigger writes CDC atomically. Migration 0006 grants USAGE only on sync_changes_id_seq to the runtime capability. Startup validates this exact sequence authority and denies authentication sequence access.
+
+- [x] Write real restricted-login HTTP regressions for creation through one app, reads through a fresh app/connection, provider/type filtering and spike calculation, foreign-household input, caregiver denial, revoked authority, legacy soft deletes, invalid dates and CDC rollback. Observe persistence fail against the current in-memory defaults.
+- [x] Add the repository contract and in-memory/PostgreSQL adapters, inject bill storage into FinanceService, mount the existing finite RLS middleware only on bill routes after authentication, and wire the production pool. Run existing finance/ingest behavior plus the new restricted PostgreSQL cases.
+- [x] Prove the missing sequence privilege under a real runtime login, install versioned migration 0006, and reject missing or excessive sequence privileges at startup. Keep historical migrations unchanged. Add the new database suite to CI.
+- [ ] Run full serial package tests, typecheck, backend builds and schema generation. Independently review the change, update the handover and PR, and verify CI after publishing.
+
+Review concurrent create history, rollback of bill and CDC together, token expiry while waiting, absent runtime identity, legacy null/date fields, injected in-memory compatibility and avoiding transactions around unrelated or streaming routes. Existing role permissions remain the compatibility contract for this increment. Full role/resource policy and authorization changes ordered against domain writes remain open.
+
+Implementation decisions include the existing READ COMMITTED history semantics. Concurrent creates may use the same previously committed provider history. This preserves the spike check's advisory behavior and does not serialize requests. Bill input now requires safe integer cents, and unrepresentable stored bigint values fail explicitly. Date parameters pass through text casts before PostgreSQL validates them, avoiding the driver's date normalization. Expiry after a blocked failing statement produces 401 after rollback.

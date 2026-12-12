@@ -43,6 +43,13 @@
       "when": 1797033600000,
       "tag": "0005_identity_boundary",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797120000000,
+      "tag": "0006_runtime_journal_sequence",
+      "breakpoints": true
     }
   ]
 }

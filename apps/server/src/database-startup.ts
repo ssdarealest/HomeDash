@@ -48,6 +48,17 @@ async function validateConnection(sql: postgres.Sql, capability: 'homedash_runti
         AND has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')) AS writes_catalog`;
   if (Object.values(catalogPrivileges).some(Boolean)) fail();
 
+  const sequences = await sql`SELECT n.nspname,c.relname,
+      has_sequence_privilege(current_user,c.oid,'USAGE') AS can_use,
+      has_sequence_privilege(current_user,c.oid,'SELECT') AS can_select,
+      has_sequence_privilege(current_user,c.oid,'UPDATE') AS can_update
+    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND c.relkind='S'`;
+  const journalSequence = sequences.find(sequence => sequence.nspname === 'public' && sequence.relname === 'sync_changes_id_seq');
+  if (capability === 'homedash_runtime' && !journalSequence) fail();
+  if (sequences.some(sequence => sequence.can_select || sequence.can_update ||
+    sequence.can_use !== (capability === 'homedash_runtime' && sequence === journalSequence))) fail();
+
   const tables = await sql`SELECT n.nspname,c.relname,c.relrowsecurity,
       has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') AS access,
       has_table_privilege(current_user,c.oid,'TRUNCATE,REFERENCES,TRIGGER') OR

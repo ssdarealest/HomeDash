@@ -147,6 +147,7 @@ jobs:
           pnpm --filter @homedash/server test:sessions
           pnpm --filter @homedash/server test:rls
           pnpm --filter @homedash/server exec vitest run test/identity-boundary.integration.test.ts test/database-startup.integration.test.ts test/identity-expiry.integration.test.ts --fileParallelism=false
+          pnpm --filter @homedash/server exec vitest run test/utility-bills.integration.test.ts --fileParallelism=false
           pnpm --filter @homedash/server-schema exec vitest run test/provision.integration.test.ts --fileParallelism=false
 
   valkey-integration:

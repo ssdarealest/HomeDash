@@ -1,6 +1,10 @@
 # Database authorization progress
 
-Task 3 remains open. The runtime now supplies `withRlsTransaction` and finite-route `rlsContextMiddleware`/`getRlsTransaction`. Migration `0003_versioned_rls_context` installs the existing RLS/CDC definitions once and adds a restrictive context guard to all 22 protected household/domain tables. This is a tested integration foundation; the production domain services still use in-memory adapters and are not protected by these database transactions.
+Task 3 remains open. The runtime supplies `withRlsTransaction` and finite-route `rlsContextMiddleware`/`getRlsTransaction`. Migration `0003_versioned_rls_context` installs the existing RLS/CDC definitions once and adds a restrictive context guard to all 22 protected household/domain tables. Production utility bill creation and listing now use this transaction boundary and an injected PostgreSQL repository. The remaining domain flows still require persistent repository integration.
+
+Utility bill routes authenticate current persisted sessions before opening the transaction. Their request-bound repository reads non-deleted history and inserts bills through the same transaction, with CDC committed atomically. Production passes the validated runtime pool, and app construction requires an identity repository alongside it. Admin, senior and teen permissions retain their existing behavior. Caregiver requests receive 403 before domain work. Errors roll back, including expiry during a blocked statement, which produces 401. Concurrent spike checks use the committed history visible at their read under READ COMMITTED and may see the same prior history.
+
+Migration `0006_runtime_journal_sequence` grants runtime USAGE on `public.sync_changes_id_seq`, required by the existing CDC trigger's bigserial cursor allocation. Startup requires that permission and rejects sequence SELECT/UPDATE, access to other sequences, sequence ownership and authentication sequence access. Historical migrations remain unchanged. The SQL adapter preserves calendar dates for PostgreSQL validation and refuses stored amounts outside JavaScript's safe integer range. The bill create contract requires safe integer cents.
 
 ## Repository contract
 
