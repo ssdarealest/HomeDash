@@ -139,12 +139,15 @@ jobs:
       - name: Exercise PostgreSQL connectivity
         env:
           DATABASE_URL: postgres://homedash:homedash_secret_password@localhost:5432/homedash
+          POSTGRES_TEST_URL: postgres://homedash:homedash_secret_password@localhost:5432/homedash
         run: |
           pnpm --filter @homedash/server-schema test:integration
           pnpm --filter @homedash/server test:passkeys
           pnpm --filter @homedash/server test:caregivers
           pnpm --filter @homedash/server test:sessions
           pnpm --filter @homedash/server test:rls
+          pnpm --filter @homedash/server exec vitest run test/identity-boundary.integration.test.ts test/database-startup.integration.test.ts test/identity-expiry.integration.test.ts --fileParallelism=false
+          pnpm --filter @homedash/server-schema exec vitest run test/provision.integration.test.ts --fileParallelism=false
 
   valkey-integration:
     name: Valkey integration
@@ -182,6 +185,19 @@ jobs:
   compose-smoke:
     name: Docker Compose infrastructure smoke
     runs-on: ubuntu-24.04
+    env:
+      POSTGRES_PASSWORD: ci-owner-password-with-at-least-32-characters
+      MIGRATION_DATABASE_URL: postgres://homedash:ci-owner-password-with-at-least-32-characters@postgres:5432/homedash
+      AUTH_DATABASE_PASSWORD: ci-auth-password-with-at-least-32-characters
+      RUNTIME_DATABASE_PASSWORD: ci-runtime-password-with-at-least-32-characters
+      AUTH_DATABASE_URL: postgres://homedash_app_auth:ci-auth-password-with-at-least-32-characters@postgres:5432/homedash
+      DATABASE_URL: postgres://homedash_app_runtime:ci-runtime-password-with-at-least-32-characters@postgres:5432/homedash
+      MINIO_ACCESS_KEY: homedash-ci-storage
+      MINIO_SECRET_KEY: ci-storage-password-with-at-least-32-characters
+      JWT_SECRET: ci-signing-secret-with-at-least-32-characters
+      WEBAUTHN_RP_ID: localhost
+      WEBAUTHN_ORIGIN: http://localhost:3000
+      CORS_ORIGINS: http://localhost:3000
     steps:
       - uses: actions/checkout@v4
       - name: Build pinned MinIO source image
@@ -193,6 +209,16 @@ jobs:
           docker compose -f deploy/docker-compose.dev.yml exec -T postgres pg_isready -U homedash -d homedash
           test "$(docker compose -f deploy/docker-compose.dev.yml exec -T valkey valkey-cli ping)" = PONG
           curl --fail --retry 10 --retry-connrefused --retry-delay 2 http://localhost:9000/minio/health/live
+      - name: Verify production migration and server startup
+        run: |
+          docker compose -p homedash-ci -f deploy/docker-compose.yml up --build --detach --wait --wait-timeout 180 server
+          docker compose -p homedash-ci -f deploy/docker-compose.yml exec -T server wget -qO- http://localhost:3000/health
+      - name: Show production startup logs
+        if: failure()
+        run: docker compose -p homedash-ci -f deploy/docker-compose.yml logs --no-color --tail 100
+      - name: Stop production services
+        if: always()
+        run: docker compose -p homedash-ci -f deploy/docker-compose.yml down --volumes --remove-orphans
       - name: Stop development services
         if: always()
         run: docker compose -f deploy/docker-compose.dev.yml down --volumes --remove-orphans

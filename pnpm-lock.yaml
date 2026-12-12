@@ -132,6 +132,9 @@ importers:
       hono:
         specifier: 'catalog:'
         version: 4.13.18
+      postgres:
+        specifier: 'catalog:'
+        version: 3.4.9
       zod:
         specifier: 'catalog:'
         version: 3.25.76
@@ -145,9 +148,6 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.5
-      postgres:
-        specifier: 'catalog:'
-        version: 3.4.9
       typescript:
         specifier: 'catalog:'
         version: 5.9.3

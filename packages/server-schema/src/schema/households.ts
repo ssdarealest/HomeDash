@@ -27,7 +27,7 @@ export const users = pgTable('users', {
   publicKeyX25519: varchar('public_key_x25519', { length: 256 }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}).enableRLS();
 
 export const householdMembers = pgTable(
   'household_members',

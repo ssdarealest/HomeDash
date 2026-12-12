@@ -4,14 +4,17 @@ import { InMemoryCacheClient, PostgresIdentityRepository, SyncPubSub, verifySess
 import { runMigrations } from '@homedash/server-schema/migrate';
 import { createApp } from '../src/app';
 import { TestAuthenticator } from './fixtures/passkey-authenticator';
+import { createRestrictedPool } from './fixtures/restricted-identity';
 
-const databaseUrl = process.env.DATABASE_URL;
+const databaseUrl = process.env.POSTGRES_TEST_URL ?? process.env.DATABASE_URL;
 describe.skipIf(!databaseUrl)('Persisted passkey authentication', () => {
   const jwtSecret = 'persisted-passkey-authentication-test-secret';
   const bootstrapSecret = 'operator-only-bootstrap-secret-at-least-32-characters';
   const database = `hd_auth_${crypto.randomUUID().replaceAll('-', '')}`;
   let admin: ReturnType<typeof postgres>;
   let sql: ReturnType<typeof postgres>;
+  let authSql: ReturnType<typeof postgres>;
+  let restricted: Awaited<ReturnType<typeof createRestrictedPool>>;
   let repository: PostgresIdentityRepository;
   let app: ReturnType<typeof createApp>;
   let cache: InMemoryCacheClient;
@@ -28,7 +31,9 @@ describe.skipIf(!databaseUrl)('Persisted passkey authentication', () => {
     const url = new URL(databaseUrl!); url.pathname = `/${database}`;
     await runMigrations(url.toString());
     sql = postgres(url.toString(), { max: 5 });
-    repository = new PostgresIdentityRepository(sql);
+    restricted = await createRestrictedPool(url.toString());
+    authSql = restricted.sql;
+    repository = new PostgresIdentityRepository(authSql);
   }, 30_000);
   beforeEach(async () => {
     await sql`DELETE FROM households`;
@@ -39,6 +44,7 @@ describe.skipIf(!databaseUrl)('Persisted passkey authentication', () => {
   });
   afterAll(async () => {
     vi.useRealTimers();
+    await restricted?.close();
     await sql?.end();
     if (admin) { await admin.unsafe(`DROP DATABASE IF EXISTS ${database}`); await admin.end(); }
   });
@@ -109,7 +115,7 @@ describe.skipIf(!databaseUrl)('Persisted passkey authentication', () => {
     const response = await post('login/verify', body);
     expect(response.status).toBe(200);
     const session = await response.json();
-    app = createApp({ jwtSecret, authCache: cache, identityRepository: new PostgresIdentityRepository(sql), rpId: 'localhost', webauthnOrigin: 'http://localhost:3000' });
+    app = createApp({ jwtSecret, authCache: cache, identityRepository: new PostgresIdentityRepository(authSql), rpId: 'localhost', webauthnOrigin: 'http://localhost:3000' });
     expect((await app.request('/api/v1/auth/me', { headers: auth(session.sessionToken) })).status).toBe(200);
     expect((await post('login/verify', body)).status).toBe(401);
     expect(Number((await sql`SELECT counter FROM auth_credentials`)[0].counter)).toBe(1);

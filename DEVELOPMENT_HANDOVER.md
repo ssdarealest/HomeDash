@@ -2,6 +2,20 @@
 
 Prepared on **December 11, 2026 (UTC)** for an agent taking over the rework on `refactor/v2`.
 
+## Identity database boundary on December 11, 2026, Asia/Bangkok
+
+Task 3 now has a restricted authentication SQL interface and separate runtime credentials. Migration `0005_identity_boundary` implements all twenty identity repository operations plus eight private helpers, with a constrained non-login executor, pinned search paths, explicit table/function grants and executor RLS policies. Existing credential/session/invitation data survives upgrade. The repository preserves its public API and date values through parameterized SQL function calls.
+
+The one-shot provisioning process uses `MIGRATION_DATABASE_URL` and separate raw application passwords to migrate and create or rotate `homedash_app_auth` and `homedash_app_runtime`. The server receives only `AUTH_DATABASE_URL` and `DATABASE_URL`, validates both actual identities and privileges before app construction, and rejects migration credentials in its environment. The runtime group receives twenty domain CRUD tables, SELECT/INSERT on sync changes and SELECT on audit logs. Authentication has no direct application-table access. SQL still relies on the application to verify passkeys and JWT signatures before capability calls.
+
+Local Bun commands use explicit `.env.migration` and `.env.runtime` files with `--no-env-file --env-file=...`. Loading the complete Compose `.env` into the server would include owner credentials and fail startup. README and `.env.example` document the separate process setup. The production Compose dependency waits for provisioning to complete. The image build excludes host dependencies/environment files and builds the server dependency closure. PostgreSQL remains version 17. No dependency version changed. `postgres` moved from server development dependencies to runtime dependencies.
+
+Fresh Windows verification used portable Node 24.22.2 and PostgreSQL 17.7 on an isolated loopback test instance. The uncached serial full suite passed **521 package tests with 11 Valkey-dependent cases skipped**, across 15 Turbo tasks. The mobile package contributed 54 TypeScript harness tests. Full typecheck passed 15 tasks and the non-mobile build passed eight. Schema generation reports no changes after recording users RLS in the new migration snapshot. Existing migrations `0000` through `0004` remain unchanged. Bun 1.3.13 executed both CLI entry points and verified explicit environment-file isolation. Actual provisioning with `INHERIT TRUE, SET FALSE` memberships passed startup validation on separate restricted login connections.
+
+The focused database evidence includes eight boundary/upgrade cases, six startup-validation cases, five expiry/lock-wait cases, four provisioning integration cases, the existing eighty passkey/caregiver/session HTTP cases through restricted logins, sixteen non-owner RLS cases and twelve migration cases. Independent review found and fixed missing account expiry checks, caregiver revocation after authority expired during grant/member lock waits, missing auth schema usage checks, schema creation authority, role `ADMIN OPTION`, and extra audit/sync writes. Regressions observed failure before the corresponding fixes and pass afterward.
+
+Docker and Flutter are unavailable locally. CI now runs the new PostgreSQL suites and a production Compose provisioning/server-health check. Read the current PR run for remote acceptance. The earlier CI baseline passed Node, PostgreSQL, Valkey, scanning and development Compose, with Dart formatting/parsing and dependency audit failures still open. TypeScript lint still executes zero tasks. Durable domain repositories, the full role/resource matrix, current-authority/write ordering, caregiver-aware SQL/CDC, existing-volume production upgrades and native acceptance remain release gates. Continue with transaction-aware PostgreSQL domain repositories under Task 4 and coordinate their policy work with Task 3.
+
 ## Continuation on December 12, 2026
 
 The continuation closes the in-memory journal's cross-household disclosure and daily-operation writes occurring before authorization. Each household now has its own journal sequence, pages and high-water marks. Grocery checks, chore toggles and chore verification validate the caller's household before state changes or allowance effects. Clients that used the previous globally numbered journal must clear cached synced data and restart cursors at zero before reconnecting. Durable domain repositories and sync reset/retention protocols remain open.
@@ -144,7 +158,7 @@ The finite Hono adapter exposes an active transaction accessor, rolls back handl
 
 Migration `0003_versioned_rls_context.sql` installs policy/CDC definitions once and restrictive context guards across all 22 protected household/domain tables. Missing/expired scope, unknown roles, and direct caregiver SQL fail closed. Historical unversioned SQL survives only as an upgrade fixture. Repeated startup preserves installed state.
 
-**Production domain services still use in-memory adapters.** No unused SQL transaction was mounted around them. Production runtime-role provisioning, least-privilege authentication access, transaction-aware repositories, current-authority/write ordering, ordinary-role policy review, and caregiver-aware SQL/CDC remain open.
+**Production domain services still use in-memory adapters.** Restricted runtime/authentication credentials are now provisioned and validated as described above. Transaction-aware repositories, current-authority/write ordering, ordinary-role policy review and caregiver-aware SQL/CDC remain open.
 
 ### Shared credential-exchange admission
 
@@ -287,7 +301,7 @@ CI repairs should be small, separately verified changes. Do not weaken scans, sk
 
 The next agent should select a bounded slice and state its acceptance criteria before coding. The recommended backend sequence is:
 
-1. **Design and implement least-privilege database access.** Separate migration/bootstrap/authentication authority from ordinary runtime domain authority. Inventory bootstrap, credential/session/grant operations and audit writes; choose explicit restricted roles/functions or another justified narrow interface. The design is not implemented yet. Do not grant ordinary runtime broad auth-table access or add permissive policies to make the trusted repository work.
+1. **Preserve the implemented database capability boundary.** Migration/provisioning, authentication functions and runtime authority are separate. Exercise the restricted-login suites when changing identity operations, and use a new migration for changes to installed functions or grants.
 2. **Coordinate production repository integration with Task 4.** Inject actual PostgreSQL-backed domain repositories and pass the authenticated transaction to every query in an operation. Keep in-memory adapters for isolated fixtures. An unused SQL wrapper around an in-memory service establishes neither durability nor tenant isolation.
 3. **Complete ordinary-role/resource/action policy.** Cover admin, senior, teen/child, self-resource restrictions, finance, vault, daily operations, health, shifts, notifications/integrations, and sync. Current caregiver restrictions and isolated transaction tests do not cover that full matrix.
 4. **Define current-authority/write ordering.** Selected-session revocation is serialized, but membership/credential changes versus already-authorized domain writes are not generally ordered. Add coordinated real database tests for the chosen guarantee.
@@ -295,7 +309,7 @@ The next agent should select a bounded slice and state its acceptance criteria b
 6. **Expand authentication audit and general abuse controls.** Failed/throttled attempts, caregiver/credential lifecycle, retention/export/archival, API/SSE/ingest protection, and cache request deadlines/operations remain separate work.
 7. **Prove native/platform behavior.** Bun socket/host integration, Android/iOS passkey providers and associations, Flutter authenticated startup, removal of production demo-role fallbacks, mobile contracts, and platform builds need actual runtime acceptance.
 
-For the first item, add real non-owner PostgreSQL tests that exercise the proposed permission boundary, not only owner-driven fixtures or mocked SQL. Preserve atomic session/audit rollback and bootstrap/login behavior. Use a new migration when schema/policy/functions change. Distinguish a proposed design from a completed production deployment in docs and PR claims.
+Restricted-login PostgreSQL tests now exercise the identity boundary. Preserve atomic session/audit rollback and bootstrap/login behavior when integrating domain repositories. Extend real database coverage to the full ordinary-role matrix and authorization changes during domain writes.
 
 Task 3 cannot close while its full acceptance and dependent production repository/policy requirements remain unproven. Tasks 1 and 2 also retain open exit gates despite completed substeps.
 
@@ -349,7 +363,7 @@ Start new pages from templates; preserve existing sections when changing a page.
 
 1. Confirm branch/worktree, current remote tip, clean status, PR head, and current CI. Read this handover plus the tracked documents in section 3. Preserve user files in the original checkout.
 2. Verify whether the observed CI failures still reproduce; triage the secret finding without copying its matched value into logs or docs. Keep tooling/security repairs explicit and scoped.
-3. Choose the next bounded Task 3 slice, preferably the least-privilege database boundary. Write down the design/acceptance before implementation; ask for a product decision only where the existing plan truly leaves one unresolved.
+3. Choose the next bounded domain repository/policy slice under Tasks 3 and 4. Write down its transaction and authorization acceptance before implementation.
 4. Use behavioral RED→GREEN tests for implementation changes. Include real PostgreSQL/Valkey and non-owner identities when those guarantees are involved. Keep platform limitations explicit.
 5. Complete appropriate focused, full-package, type/build, migration-drift, license/audit, and whitespace checks. Record exact results, skipped coverage, and existing failures. Do not lower performance/security checks to obtain green output.
 6. Review the resulting bounded change, resolve material defects, and preserve deferred findings. Already-completed reviews need not be replayed merely to resume the task.

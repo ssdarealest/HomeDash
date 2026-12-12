@@ -4,8 +4,9 @@ import postgres from 'postgres';
 import { PostgresIdentityRepository, InMemoryCacheClient, HealthService, signSessionJwt, verifySessionJwt } from '@homedash/server-runtime';
 import { runMigrations } from '@homedash/server-schema/migrate';
 import { createApp } from '../src/app';
+import { createRestrictedPool } from './fixtures/restricted-identity';
 
-const databaseUrl = process.env.DATABASE_URL;
+const databaseUrl = process.env.POSTGRES_TEST_URL ?? process.env.DATABASE_URL;
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 describe.skipIf(!databaseUrl)('Persisted caregiver invitations and sessions', () => {
   const jwtSecret = 'persisted-caregiver-lifecycle-fixture-secret';
@@ -13,6 +14,10 @@ describe.skipIf(!databaseUrl)('Persisted caregiver invitations and sessions', ()
   let admin: ReturnType<typeof postgres>;
   let sql: ReturnType<typeof postgres>;
   let replicaSql: ReturnType<typeof postgres>;
+  let authSql: ReturnType<typeof postgres>;
+  let authReplicaSql: ReturnType<typeof postgres>;
+  let restricted: Awaited<ReturnType<typeof createRestrictedPool>>;
+  let restrictedReplica: Awaited<ReturnType<typeof createRestrictedPool>>;
   let repository: PostgresIdentityRepository;
   let apps: ReturnType<typeof createApp>[];
   let service: HealthService;
@@ -37,7 +42,10 @@ describe.skipIf(!databaseUrl)('Persisted caregiver invitations and sessions', ()
     await runMigrations(url.toString());
     sql = postgres(url.toString(), { max: 5 });
     replicaSql = postgres(url.toString(), { max: 5 });
-    repository = new PostgresIdentityRepository(sql);
+    restricted = await createRestrictedPool(url.toString());
+    restrictedReplica = await createRestrictedPool(url.toString());
+    authSql = restricted.sql; authReplicaSql = restrictedReplica.sql;
+    repository = new PostgresIdentityRepository(authSql);
   }, 30_000);
   beforeEach(async () => {
     await sql`DELETE FROM households`; await sql`DELETE FROM users`;
@@ -54,9 +62,10 @@ describe.skipIf(!databaseUrl)('Persisted caregiver invitations and sessions', ()
     const [other] = await sql`INSERT INTO users (full_name) VALUES ('Other patient') RETURNING id`;
     const [foreign] = await sql`INSERT INTO household_members (household_id,user_id,role) VALUES (${home.id},${other.id},'senior') RETURNING id`; foreignPatient = foreign.id;
     service = new HealthService();
-    apps = [sql, replicaSql].map(client => createApp({ jwtSecret, identityRepository: new PostgresIdentityRepository(client), authCache: new InMemoryCacheClient(), healthService: service }));
+    apps = [authSql, authReplicaSql].map(client => createApp({ jwtSecret, identityRepository: new PostgresIdentityRepository(client), authCache: new InMemoryCacheClient(), healthService: service }));
   });
   afterAll(async () => {
+    await Promise.all([restricted?.close(), restrictedReplica?.close()]);
     await replicaSql?.end(); await sql?.end();
     if (admin) { await admin.unsafe(`DROP DATABASE IF EXISTS ${database}`); await admin.end(); }
   });
@@ -161,7 +170,7 @@ describe.skipIf(!databaseUrl)('Persisted caregiver invitations and sessions', ()
   it('persists logout and guest membership revocation despite server/cache reconstruction', async () => {
     const grant = await issued();
     expect((await post('logout', {}, grant.sessionToken)).status).toBe(204);
-    apps[1] = createApp({ jwtSecret, identityRepository: new PostgresIdentityRepository(replicaSql), authCache: new InMemoryCacheClient() });
+    apps[1] = createApp({ jwtSecret, identityRepository: new PostgresIdentityRepository(authReplicaSql), authCache: new InMemoryCacheClient() });
     expect((await me(grant.sessionToken, 1)).status).toBe(401);
     expect((await refresh(grant.refreshToken, 1)).status).toBe(401);
     expect((await consume(grant.invitation.token, 1)).status).toBe(401);

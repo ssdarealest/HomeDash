@@ -24,13 +24,13 @@
     "@homedash/shared": "workspace:^",
     "@hono/zod-validator": "catalog:",
     "hono": "catalog:",
+    "postgres": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@homedash/sync-engine": "workspace:^",
     "@simplewebauthn/server": "catalog:",
     "@types/node": "catalog:",
-    "postgres": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

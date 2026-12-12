@@ -70,6 +70,23 @@ describe('Self-Host Deployment Configuration', () => {
     expect(composeContent).not.toContain('homedash_minio_password');
   });
 
+  it('isolates migration credentials and waits for provisioning before serving', () => {
+    const compose = readFileSync(join(deployDir, 'docker-compose.yml'), 'utf-8');
+    const server = compose.split(/^  server:\s*$/m)[1]?.split(/^  caddy:\s*$/m)[0];
+    const migrate = compose.split(/^  migrate:\s*$/m)[1]?.split(/^  server:\s*$/m)[0];
+    expect(migrate).toBeDefined();
+    expect(migrate).toContain('packages/server-schema/src/provision.ts');
+    expect(migrate).toContain('MIGRATION_DATABASE_URL:');
+    expect(migrate).toContain('AUTH_DATABASE_PASSWORD:');
+    expect(migrate).toContain('RUNTIME_DATABASE_PASSWORD:');
+    expect(server).toContain('AUTH_DATABASE_URL:');
+    expect(server).toContain('service_completed_successfully');
+    expect(server).not.toContain('MIGRATION_DATABASE_URL');
+    expect(server).not.toContain('POSTGRES_PASSWORD');
+    expect(server).not.toContain('AUTH_DATABASE_PASSWORD');
+    expect(server).not.toContain('RUNTIME_DATABASE_PASSWORD');
+  });
+
   it('should verify apps/server/Dockerfile exists with production multi-stage build', () => {
     const dockerfilePath = join(rootDir, 'apps/server/Dockerfile');
     expect(existsSync(dockerfilePath), 'apps/server/Dockerfile must exist').toBe(true);

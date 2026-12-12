@@ -69,9 +69,9 @@ export async function runMigrations(
 
 // Direct execution entrypoint
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('migrate.ts')) {
-  const dbUrl = process.env.DATABASE_URL;
+  const dbUrl = process.env.MIGRATION_DATABASE_URL;
   if (!dbUrl) {
-    console.error('DATABASE_URL is required to run migrations.');
+    console.error('MIGRATION_DATABASE_URL is required to run migrations; runtime credentials are not used.');
     process.exit(1);
   }
   runMigrations(dbUrl)
@@ -79,8 +79,8 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
       console.log('Migrations and RLS policies applied successfully.');
       process.exit(0);
     })
-    .catch((err) => {
-      console.error('Migration failed:', err);
+    .catch(() => {
+      console.error('Migration failed. Check migration credentials and PostgreSQL migration logs.');
       process.exit(1);
     });
 }

@@ -4,6 +4,8 @@ const environmentSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
   DATABASE_URL: z.string().url().optional(),
+  AUTH_DATABASE_URL: z.string().url().optional(),
+  MIGRATION_DATABASE_URL: z.string().optional(),
   VALKEY_URL: z.string().url().optional(),
   MINIO_ENDPOINT: z.string().min(1).optional(),
   MINIO_PORT: z.coerce.number().int().min(1).max(65_535).default(9000),
@@ -24,6 +26,7 @@ export interface ServerConfig {
   nodeEnv: 'development' | 'test' | 'production';
   port: number;
   databaseUrl: string;
+  authDatabaseUrl: string;
   valkeyUrl: string;
   minio: {
     endpoint: string;
@@ -89,6 +92,21 @@ function parseOrigins(value: string, nodeEnv: ServerConfig['nodeEnv']): string[]
   return origins;
 }
 
+function databaseLogin(name: string, value: string): string {
+  try {
+    const url = new URL(value);
+    const username = decodeURIComponent(url.username);
+    const database = decodeURIComponent(url.pathname.slice(1));
+    decodeURIComponent(url.password);
+    if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname || !username || !database || url.hash) {
+      throw new Error();
+    }
+    return username;
+  } catch {
+    throw new Error(`${name} must be a PostgreSQL URL with an explicit host, login and database, without a fragment.`);
+  }
+}
+
 export function loadServerConfig(environment: Record<string, string | undefined> = process.env): ServerConfig {
   const parsed = environmentSchema.safeParse(environment);
   if (!parsed.success) {
@@ -97,7 +115,14 @@ export function loadServerConfig(environment: Record<string, string | undefined>
   }
 
   const values = parsed.data;
+  if (values.MIGRATION_DATABASE_URL !== undefined) {
+    throw new Error('MIGRATION_DATABASE_URL must be supplied only to the separate migration process, never the server.');
+  }
   const databaseUrl = required('DATABASE_URL', values.DATABASE_URL, values.NODE_ENV);
+  const authDatabaseUrl = required('AUTH_DATABASE_URL', values.AUTH_DATABASE_URL, values.NODE_ENV);
+  if (databaseLogin('DATABASE_URL', databaseUrl) === databaseLogin('AUTH_DATABASE_URL', authDatabaseUrl)) {
+    throw new Error('DATABASE_URL and AUTH_DATABASE_URL must use distinct database logins.');
+  }
   const valkeyUrl = required('VALKEY_URL', values.VALKEY_URL, values.NODE_ENV);
   const endpoint = required('MINIO_ENDPOINT', values.MINIO_ENDPOINT, values.NODE_ENV);
   const accessKey = required('MINIO_ACCESS_KEY', values.MINIO_ACCESS_KEY, values.NODE_ENV);
@@ -107,6 +132,7 @@ export function loadServerConfig(environment: Record<string, string | undefined>
   const origin = required('WEBAUTHN_ORIGIN', values.WEBAUTHN_ORIGIN, values.NODE_ENV);
 
   rejectUnsafe('DATABASE_URL', databaseUrl, values.NODE_ENV);
+  rejectUnsafe('AUTH_DATABASE_URL', authDatabaseUrl, values.NODE_ENV);
   rejectUnsafe('MINIO_ACCESS_KEY', accessKey, values.NODE_ENV);
   rejectUnsafe('MINIO_SECRET_KEY', secretKey, values.NODE_ENV);
   rejectUnsafe('JWT_SECRET', jwtSecret, values.NODE_ENV);
@@ -128,6 +154,7 @@ export function loadServerConfig(environment: Record<string, string | undefined>
     nodeEnv: values.NODE_ENV,
     port: values.PORT,
     databaseUrl,
+    authDatabaseUrl,
     valkeyUrl,
     minio: {
       endpoint,

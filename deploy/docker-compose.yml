@@ -45,6 +45,20 @@ services:
       timeout: 5s
       retries: 3
 
+  migrate:
+    build:
+      context: ..
+      dockerfile: apps/server/Dockerfile
+    restart: "no"
+    command: ["bun", "packages/server-schema/src/provision.ts"]
+    environment:
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?MIGRATION_DATABASE_URL must be set}
+      AUTH_DATABASE_PASSWORD: ${AUTH_DATABASE_PASSWORD:?AUTH_DATABASE_PASSWORD must be set}
+      RUNTIME_DATABASE_PASSWORD: ${RUNTIME_DATABASE_PASSWORD:?RUNTIME_DATABASE_PASSWORD must be set}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   server:
     build:
       context: ..
@@ -53,7 +67,8 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
-      DATABASE_URL: postgres://${POSTGRES_USER:-homedash}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-homedash}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must identify the restricted runtime login}
+      AUTH_DATABASE_URL: ${AUTH_DATABASE_URL:?AUTH_DATABASE_URL must identify the restricted authentication login}
       VALKEY_URL: redis://valkey:6379
       MINIO_ENDPOINT: minio
       MINIO_PORT: 9000
@@ -66,8 +81,8 @@ services:
       WEBAUTHN_ORIGIN: ${WEBAUTHN_ORIGIN:?WEBAUTHN_ORIGIN must be set}
       CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS must be set}
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       valkey:
         condition: service_healthy
       minio:

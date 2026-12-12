@@ -13,7 +13,7 @@ RUN apk add --no-cache curl bash nodejs npm && \
     pnpm install --frozen-lockfile
 
 # Run build across packages
-RUN pnpm exec turbo run build
+RUN pnpm exec turbo run build --filter=@homedash/server...
 
 # Stage 2: Production Runner
 FROM oven/bun:1-alpine AS runner

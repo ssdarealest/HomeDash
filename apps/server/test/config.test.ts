@@ -5,6 +5,7 @@ const validEnvironment = {
   NODE_ENV: 'production',
   PORT: '3000',
   DATABASE_URL: 'postgres://app:strong-password@db:5432/homedash',
+  AUTH_DATABASE_URL: 'postgres://auth:separate-password@db:5432/homedash',
   VALKEY_URL: 'redis://cache:6379',
   MINIO_ENDPOINT: 'minio',
   MINIO_PORT: '9000',
@@ -25,6 +26,7 @@ describe('server configuration', () => {
       nodeEnv: 'production',
       port: 3000,
       databaseUrl: validEnvironment.DATABASE_URL,
+      authDatabaseUrl: validEnvironment.AUTH_DATABASE_URL,
       valkeyUrl: validEnvironment.VALKEY_URL,
       minio: {
         endpoint: 'minio',
@@ -64,6 +66,7 @@ describe('server configuration', () => {
       NODE_ENV: 'development',
       PORT: '3000',
       DATABASE_URL: 'postgres://homedash:homedash_secret_password@localhost:5432/homedash',
+      AUTH_DATABASE_URL: 'postgres://homedash_auth:development-auth-password@localhost:5432/homedash',
       VALKEY_URL: 'redis://localhost:6379',
       MINIO_ENDPOINT: 'localhost',
       MINIO_PORT: '9000',
@@ -77,6 +80,32 @@ describe('server configuration', () => {
     });
 
     expect(config.nodeEnv).toBe('development');
+  });
+
+  it.each(['production', 'development'])('requires a separate authentication URL in %s', nodeEnv => {
+    const environment: Record<string, string | undefined> = { ...validEnvironment, NODE_ENV: nodeEnv };
+    delete environment.AUTH_DATABASE_URL;
+    expect(() => loadServerConfig(environment)).toThrow(/AUTH_DATABASE_URL/);
+  });
+
+  it.each(['DATABASE_URL', 'AUTH_DATABASE_URL'])('requires a PostgreSQL protocol for %s', field => {
+    expect(() => loadServerConfig({ ...validEnvironment, [field]: 'https://operator:password@db/homedash' }))
+      .toThrow(new RegExp(field));
+  });
+
+  it.each(['postgres://db/homedash', 'postgres://app:password@db/', 'postgres://app:password@db/homedash#fragment'])
+    ('rejects ambiguous database connection identity %s', url => {
+      expect(() => loadServerConfig({ ...validEnvironment, DATABASE_URL: url })).toThrow(/DATABASE_URL/);
+    });
+
+  it('compares decoded database usernames when requiring distinct logins', () => {
+    expect(() => loadServerConfig({ ...validEnvironment, AUTH_DATABASE_URL: 'postgresql://a%70p:another@db:5432/homedash' }))
+      .toThrow(/distinct|separate.*login/i);
+  });
+
+  it('rejects migration credentials in the server environment', () => {
+    expect(() => loadServerConfig({ ...validEnvironment, MIGRATION_DATABASE_URL: 'postgres://owner:private-owner-password@db/homedash' }))
+      .toThrow(/MIGRATION_DATABASE_URL/);
   });
 });
 

@@ -5,8 +5,9 @@ import { InMemoryCacheClient, PostgresIdentityRepository, signSessionJwt, verify
   type AccountSession, type SessionPayload } from '@homedash/server-runtime';
 import { runMigrations } from '@homedash/server-schema/migrate';
 import { createApp } from '../src/app';
+import { createRestrictedPool } from './fixtures/restricted-identity';
 
-const databaseUrl = process.env.DATABASE_URL;
+const databaseUrl = process.env.POSTGRES_TEST_URL ?? process.env.DATABASE_URL;
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 describe.skipIf(!databaseUrl)('Self-service persisted account sessions', () => {
   const database = `hd_sessions_${crypto.randomUUID().replaceAll('-', '')}`;
@@ -14,6 +15,10 @@ describe.skipIf(!databaseUrl)('Self-service persisted account sessions', () => {
   let admin: ReturnType<typeof postgres>;
   let sql: ReturnType<typeof postgres>;
   let replicaSql: ReturnType<typeof postgres>;
+  let authSql: ReturnType<typeof postgres>;
+  let authReplicaSql: ReturnType<typeof postgres>;
+  let restricted: Awaited<ReturnType<typeof createRestrictedPool>>;
+  let restrictedReplica: Awaited<ReturnType<typeof createRestrictedPool>>;
   let repository: PostgresIdentityRepository;
   let apps: ReturnType<typeof createApp>[];
   let owner: AccountSession;
@@ -39,7 +44,10 @@ describe.skipIf(!databaseUrl)('Self-service persisted account sessions', () => {
     await runMigrations(url.toString());
     sql = postgres(url.toString(), { max: 5 });
     replicaSql = postgres(url.toString(), { max: 5 });
-    repository = new PostgresIdentityRepository(sql);
+    restricted = await createRestrictedPool(url.toString());
+    restrictedReplica = await createRestrictedPool(url.toString());
+    authSql = restricted.sql; authReplicaSql = restrictedReplica.sql;
+    repository = new PostgresIdentityRepository(authSql);
   }, 30_000);
   beforeEach(async () => {
     await sql`DELETE FROM households`; await sql`DELETE FROM users`;
@@ -51,9 +59,10 @@ describe.skipIf(!databaseUrl)('Self-service persisted account sessions', () => {
     ownerToken = await tokenFor(owner);
     ownerClaims = (await verifySessionJwt(ownerToken, jwtSecret))!;
     foreignHousehold = (await sql`INSERT INTO households (name) VALUES ('Other household') RETURNING id`)[0].id;
-    apps = [sql, replicaSql].map(client => createApp({ jwtSecret, identityRepository: new PostgresIdentityRepository(client), authCache: new InMemoryCacheClient() }));
+    apps = [authSql, authReplicaSql].map(client => createApp({ jwtSecret, identityRepository: new PostgresIdentityRepository(client), authCache: new InMemoryCacheClient() }));
   });
   afterAll(async () => {
+    await Promise.all([restricted?.close(), restrictedReplica?.close()]);
     await Promise.all([sql?.end(), replicaSql?.end()]);
     if (admin) { await admin.unsafe(`DROP DATABASE IF EXISTS ${database}`); await admin.end(); }
   });
@@ -153,7 +162,7 @@ describe.skipIf(!databaseUrl)('Self-service persisted account sessions', () => {
   it('revokes all tokens and refresh for a selected session across fresh app/cache replicas, idempotently', async () => {
     const target = await login();
     expect((await revoke(target.value.id)).status).toBe(204);
-    apps[1] = createApp({ jwtSecret, identityRepository: new PostgresIdentityRepository(replicaSql), authCache: new InMemoryCacheClient() });
+    apps[1] = createApp({ jwtSecret, identityRepository: new PostgresIdentityRepository(authReplicaSql), authCache: new InMemoryCacheClient() });
     expect((await list(target.token, '', 1)).status).toBe(401);
     const refresh = await apps[1].request('/api/v1/auth/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshToken: target.refreshToken }) });
     expect(refresh.status).toBe(401);
