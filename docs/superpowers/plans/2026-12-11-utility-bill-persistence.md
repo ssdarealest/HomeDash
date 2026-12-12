@@ -9,7 +9,7 @@ The PostgreSQL repository reads non-deleted history and inserts the bill in the 
 - [x] Write real restricted-login HTTP regressions for creation through one app, reads through a fresh app/connection, provider/type filtering and spike calculation, foreign-household input, caregiver denial, revoked authority, legacy soft deletes, invalid dates and CDC rollback. Observe persistence fail against the current in-memory defaults.
 - [x] Add the repository contract and in-memory/PostgreSQL adapters, inject bill storage into FinanceService, mount the existing finite RLS middleware only on bill routes after authentication, and wire the production pool. Run existing finance/ingest behavior plus the new restricted PostgreSQL cases.
 - [x] Prove the missing sequence privilege under a real runtime login, install versioned migration 0006, and reject missing or excessive sequence privileges at startup. Keep historical migrations unchanged. Add the new database suite to CI.
-- [ ] Run full serial package tests, typecheck, backend builds and schema generation. Independently review the change, update the handover and PR, and verify CI after publishing.
+- [x] Run full serial package tests, typecheck, backend builds and schema generation. Independently review the change, update the handover and PR, and verify CI after publishing.
 
 Review concurrent create history, rollback of bill and CDC together, token expiry while waiting, absent runtime identity, legacy null/date fields, injected in-memory compatibility and avoiding transactions around unrelated or streaming routes. Existing role permissions remain the compatibility contract for this increment. Full role/resource policy and authorization changes ordered against domain writes remain open.
 
