@@ -39,7 +39,7 @@ Continue on the existing clean `refactor/v2` checkout. The current environment h
 - [x] Inspect the resulting CI run. Node, PostgreSQL and secret-scan jobs pass; Linux license-script regressions pass.
 - [x] Repair the newly exposed Valkey Node/TypeScript integration launcher with a behavioral subprocess regression and preserve real-service assertions.
 - [x] Replace the unavailable MinIO image with a source build pinned to the verified official release and independent base-image digests. Preserve Compose settings and smoke checks.
-- [ ] Observe actual Valkey and source-built MinIO acceptance in remote CI. Retain Flutter, dependency and broader release gates.
+- [x] Observe actual Valkey and source-built MinIO acceptance in remote CI. Run `48902121847` passed Node, PostgreSQL, Valkey, secret scanning and Compose smoke. Flutter, dependency and broader release gates remain open.
 
 ## Acceptance and publication
 
