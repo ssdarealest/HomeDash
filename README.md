@@ -9,6 +9,8 @@
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg?logo=docker)](https://www.docker.com/)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPLv3-green.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
+The vision and phase list below include planned and historical scope. Backend finance accounts, transactions, utility bills, grocery commands and chore rewards now persist through authenticated PostgreSQL transactions. Native/offline synchronization, chore recurrence generation and production Android ingestion remain unfinished. Current behavior and remaining release gates are recorded in the rework plan and finance ledger contract. [Rework plan](REWORK_PLAN.md), [finance ledger contract](docs/superpowers/plans/2026-12-11-finance-ledger-persistence.md)
+
 ---
 
 ## Vision & Philosophy

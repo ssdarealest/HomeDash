@@ -18,15 +18,30 @@ export const FinanceAccountCreateSchema = z.object({
 });
 export type FinanceAccountCreate = z.infer<typeof FinanceAccountCreateSchema>;
 
+const transactionDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return value.slice(0, 4) !== '0000' && !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}, 'Must be a valid calendar date');
+
 export const FinanceTransactionCreateSchema = z.object({
   householdId: z.string().uuid(),
   accountId: z.string().uuid(),
-  amountCents: z.number().int(),
+  targetAccountId: z.string().uuid().optional(),
+  amountCents: z.number().int().safe().positive(),
   transactionType: TransactionTypeSchema,
   category: z.string().min(1).max(60),
   description: z.string().optional(),
   source: TransactionSourceSchema.default('manual'),
-  transactionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  transactionDate: transactionDateSchema.optional(),
+  idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),
+}).superRefine((input, context) => {
+  if (input.transactionType === 'transfer') {
+    if (!input.targetAccountId || input.targetAccountId.toLowerCase() === input.accountId.toLowerCase()) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['targetAccountId'], message: 'A transfer requires a distinct destination account' });
+    }
+  } else if (input.targetAccountId !== undefined) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['targetAccountId'], message: 'Only transfers accept a destination account' });
+  }
 });
 export type FinanceTransactionCreate = z.infer<typeof FinanceTransactionCreateSchema>;
 

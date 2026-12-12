@@ -11,7 +11,7 @@ const runtimeTables = new Set([
   'households', 'household_modules', 'household_members', 'finance_accounts', 'finance_transactions',
   'utility_bills', 'medications', 'medication_logs', 'caregiver_shifts', 'vitals_logs', 'medical_allergies',
   'household_vault_keys', 'vault_items', 'vault_escrow_shares', 'break_glass_requests', 'asset_renewals',
-  'home_wiki_cards', 'grocery_items', 'meal_plans', 'chores', 'sync_changes', 'audit_logs',
+  'home_wiki_cards', 'grocery_items', 'meal_plans', 'chores', 'finance_commands', 'sync_changes', 'audit_logs',
 ]);
 
 async function validateConnection(sql: postgres.Sql, capability: 'homedash_runtime' | 'homedash_authenticator') {
@@ -80,7 +80,7 @@ async function validateConnection(sql: postgres.Sql, capability: 'homedash_runti
     for (const name of runtimeTables) {
       const table = tables.find(value => value.nspname === 'public' && value.relname === name);
       const insert = name !== 'audit_logs';
-      const updateAndDelete = insert && name !== 'sync_changes';
+      const updateAndDelete = insert && name !== 'sync_changes' && name !== 'finance_transactions' && name !== 'finance_commands';
       if (!table || !table.can_select || table.can_insert !== insert || table.column_insert !== insert ||
         table.can_update !== updateAndDelete || table.column_update !== updateAndDelete ||
         table.can_delete !== updateAndDelete) fail();

@@ -201,6 +201,7 @@ export function createApp(opts?: AppOptions) {
   const dailyOpsRouter = createDailyOpsRouter({
     dailyOpsService,
     jwtSecret,
+    runtimeDatabase: opts?.runtimeDatabase,
   });
   app.route('/api/v1/daily-ops', dailyOpsRouter);
 

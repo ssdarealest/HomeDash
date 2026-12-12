@@ -71,6 +71,65 @@ describe.skipIf(!url)('migration advisory lock (PostgreSQL)', () => {
     }
   }, 30_000);
 
+  it('preserves legacy account balances and verified chore rewards when upgrading to the finance ledger', async () => {
+    const database = `hd_ledger_upgrade_${crypto.randomUUID().replaceAll('-', '')}`;
+    await sql.unsafe(`CREATE DATABASE ${database}`);
+    const upgradedUrl = new URL(url!); upgradedUrl.pathname = `/${database}`;
+    const target = postgres(upgradedUrl.toString(), { max: 1 });
+    try {
+      const prior = join(directory, 'prior-ledger');
+      mkdirSync(join(prior, 'meta'), { recursive: true });
+      const source = join(__dirname, '../drizzle');
+      const journal = JSON.parse(readFileSync(join(source, 'meta/_journal.json'), 'utf8'));
+      journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx <= 6);
+      writeFileSync(join(prior, 'meta/_journal.json'), JSON.stringify(journal));
+      for (const entry of journal.entries) {
+        copyFileSync(join(source, `${entry.tag}.sql`), join(prior, `${entry.tag}.sql`));
+      }
+      await runMigrations(upgradedUrl.toString(), { migrationsFolder: prior });
+
+      const [home] = await target`INSERT INTO households (name) VALUES ('Ledger upgrade home') RETURNING id`;
+      const [person] = await target`INSERT INTO users (full_name) VALUES ('Ledger upgrade member') RETURNING id`;
+      const [member] = await target`INSERT INTO household_members (household_id,user_id,role)
+        VALUES (${home.id},${person.id},'admin') RETURNING id`;
+      const [account] = await target`INSERT INTO finance_accounts (household_id,name,balance_cents,owner_member_id)
+        VALUES (${home.id},'Existing checking',500,${member.id}) RETURNING id`;
+      await target`INSERT INTO finance_transactions (household_id,account_id,amount_cents,transaction_type,category)
+        VALUES (${home.id},${account.id},100,'income','Historical income'),
+               (${home.id},${account.id},-30,'expense','Legacy signed expense'),
+               (${home.id},${account.id},250,'transfer','Legacy unpaired transfer')`;
+      const [chore] = await target`INSERT INTO chores (household_id,title,assigned_member_id,allowance_cents,
+          is_completed,verified_by_admin,updated_at)
+        VALUES (${home.id},'Existing verified chore',${member.id},250,true,true,'2026-12-01T10:00:00Z') RETURNING id`;
+
+      await runMigrations(upgradedUrl.toString());
+
+      expect((await target`SELECT balance_cents::text,opening_balance_cents::text FROM finance_accounts WHERE id=${account.id}`)[0])
+        .toEqual({ balance_cents: '500', opening_balance_cents: '370' });
+      expect((await target`SELECT rewarded_at FROM chores WHERE id=${chore.id}`)[0].rewarded_at)
+        .toEqual(new Date('2026-12-01T10:00:00.000Z'));
+      expect((await target`SELECT target_account_id FROM finance_transactions WHERE transaction_type='transfer'`)[0].target_account_id).toBeNull();
+      await expect(target`INSERT INTO finance_transactions (household_id,account_id,amount_cents,transaction_type,category)
+        VALUES (${home.id},${account.id},-1,'expense','Rejected negative')`).rejects.toMatchObject({ code: '23514' });
+
+      await target`INSERT INTO finance_transactions (household_id,account_id,amount_cents,transaction_type,category,idempotency_key,request_hash)
+        VALUES (${home.id},${account.id},25,'income','Retry command','upgrade-command',${'a'.repeat(64)})`;
+      await expect(target`INSERT INTO finance_transactions (household_id,account_id,amount_cents,transaction_type,category,idempotency_key,request_hash)
+        VALUES (${home.id},${account.id},25,'income','Retry command','upgrade-command',${'a'.repeat(64)})`)
+        .rejects.toMatchObject({ code: '23505', constraint_name: 'finance_transaction_command' });
+      const [otherHome] = await target`INSERT INTO households (name) VALUES ('Independent ledger home') RETURNING id`;
+      const [otherAccount] = await target`INSERT INTO finance_accounts (household_id,name)
+        VALUES (${otherHome.id},'Independent checking') RETURNING id`;
+      await target`INSERT INTO finance_transactions (household_id,account_id,amount_cents,transaction_type,category,idempotency_key,request_hash)
+        VALUES (${otherHome.id},${otherAccount.id},25,'income','Independent retry command','upgrade-command',${'a'.repeat(64)})`;
+      expect((await target`SELECT count(*)::int AS count FROM finance_transactions WHERE idempotency_key='upgrade-command'`)[0].count)
+        .toBe(2);
+    } finally {
+      await target.end();
+      await sql.unsafe(`DROP DATABASE ${database}`);
+    }
+  }, 30_000);
+
   it('preserves existing passkey credentials and sessions when adding caregiver persistence', async () => {
     const database = `hd_auth_upgrade_${crypto.randomUUID().replaceAll('-', '')}`;
     await sql.unsafe(`CREATE DATABASE ${database}`);

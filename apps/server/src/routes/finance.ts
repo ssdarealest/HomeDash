@@ -10,6 +10,8 @@ import {
   authMiddleware,
   requireRole,
   FinanceService,
+  MoneyCommandError,
+  PostgresFinanceLedgerRepository,
   PostgresUtilityBillRepository,
   getRlsTransaction,
   rlsContextMiddleware,
@@ -24,11 +26,15 @@ export interface FinanceRouterOptions {
 export function createFinanceRouter(opts: FinanceRouterOptions) {
   const router = new Hono();
   const { financeService, jwtSecret } = opts;
-  const billService = (context: Context) => opts.runtimeDatabase
-    ? new FinanceService({ utilityBillRepository: new PostgresUtilityBillRepository(getRlsTransaction(context)) })
+  const requestFinanceService = (context: Context) => opts.runtimeDatabase
+    ? new FinanceService({
+      ledgerRepository: new PostgresFinanceLedgerRepository(getRlsTransaction(context)),
+      utilityBillRepository: new PostgresUtilityBillRepository(getRlsTransaction(context)),
+    })
     : financeService;
 
   router.onError((error, c) => {
+    if (error instanceof MoneyCommandError) return c.json({ error: error.message }, error.status);
     if (c.req.path.endsWith('/bills') && error instanceof postgres.PostgresError &&
       ['22007', '22008', '22003'].includes(error.code)) {
       return c.json({ error: 'Invalid utility bill date or amount' }, 400);
@@ -50,15 +56,13 @@ export function createFinanceRouter(opts: FinanceRouterOptions) {
     await next();
   });
 
-  if (opts.runtimeDatabase) {
-    router.use('/bills', rlsContextMiddleware(() => opts.runtimeDatabase!));
-  }
+  if (opts.runtimeDatabase) router.use('*', rlsContextMiddleware(() => opts.runtimeDatabase!));
 
   // --- Accounts ---
   router.get('/accounts', async (c) => {
     const session = c.get('session' as any);
     const householdId = session.householdId;
-    const accounts = await financeService.getAccounts(householdId);
+    const accounts = await requestFinanceService(c).getAccounts(householdId);
     return c.json(accounts);
   });
 
@@ -73,7 +77,7 @@ export function createFinanceRouter(opts: FinanceRouterOptions) {
       if (data.householdId !== session.householdId) {
         return c.json({ error: 'Forbidden: household mismatch' }, 403);
       }
-      const account = await financeService.createAccount(data);
+      const account = await requestFinanceService(c).createAccount(data);
       return c.json(account, 201);
     }
   );
@@ -83,7 +87,7 @@ export function createFinanceRouter(opts: FinanceRouterOptions) {
     const session = c.get('session' as any);
     const householdId = session.householdId;
     const accountId = c.req.query('accountId');
-    const transactions = await financeService.getTransactions(householdId, accountId);
+    const transactions = await requestFinanceService(c).getTransactions(householdId, accountId);
     return c.json(transactions);
   });
 
@@ -98,12 +102,8 @@ export function createFinanceRouter(opts: FinanceRouterOptions) {
       if (data.householdId !== session.householdId) {
         return c.json({ error: 'Forbidden: household mismatch' }, 403);
       }
-      try {
-        const transaction = await financeService.createTransaction(data);
-        return c.json(transaction, 201);
-      } catch (err: any) {
-        return c.json({ error: err.message }, 400);
-      }
+      const transaction = await requestFinanceService(c).createTransaction(data);
+      return c.json(transaction, 201);
     }
   );
 
@@ -111,7 +111,7 @@ export function createFinanceRouter(opts: FinanceRouterOptions) {
   router.get('/sinking-funds', async (c) => {
     const session = c.get('session' as any);
     const householdId = session.householdId;
-    const summary = await financeService.getSinkingFundsSummary(householdId);
+    const summary = await requestFinanceService(c).getSinkingFundsSummary(householdId);
     return c.json(summary);
   });
 
@@ -120,7 +120,7 @@ export function createFinanceRouter(opts: FinanceRouterOptions) {
     const session = c.get('session' as any);
     const householdId = session.householdId;
     const billType = c.req.query('billType');
-    const bills = await billService(c).getUtilityBills(householdId, billType);
+    const bills = await requestFinanceService(c).getUtilityBills(householdId, billType);
     return c.json(bills);
   });
 
@@ -135,7 +135,7 @@ export function createFinanceRouter(opts: FinanceRouterOptions) {
       if (data.householdId !== session.householdId) {
         return c.json({ error: 'Forbidden: household mismatch' }, 403);
       }
-      const result = await billService(c).createUtilityBill(data);
+      const result = await requestFinanceService(c).createUtilityBill(data);
       return c.json(result, 201);
     }
   );

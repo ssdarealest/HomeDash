@@ -5,6 +5,12 @@
 - **Author:** Antigravity Engineering Lead
 - **Scope:** Complete business logic, ingestion pipelines, REST API routes, mobile state & DAOs, and cross-module workflows for Daily Ops, Family Health, Family Finance, Zero-Knowledge Vault & Break-Glass Escrow, and Omnichannel Notification Bridge.
 
+The December 11, 2026 contract supersedes the finance, grocery checkout and chore reward details in this historical design. The original scope is recorded below. Implementation and remaining release gates are tracked in the rework plan. [Finance ledger contract](../plans/2026-12-11-finance-ledger-persistence.md), [rework plan](../../../REWORK_PLAN.md)
+
+Production transaction creation requires an idempotency key; transfers require a distinct destination account with matching currency. Checkout requires an idempotency key and an explicit selection of 1–500 checked item IDs, archives only those items after posting the expense, returns the original result for an identical retry and rejects changed key reuse with 409. Approving a chore requires completion and pays at most once per chore ID; an allowance requires an active assigned member and an existing allowance account, otherwise approval rolls back. Caregiver sessions cannot access finance or daily operations.
+
+These backend flows persist in PostgreSQL with CDC committed atomically. HTTP sync integration, native/offline clients, recurrence generation and production Android ingestion remain unfinished. Sinking funds currently expose account balances and a summary; goals and monthly allocation remain planned. The total checkout amount is supplied by the caller, and durable CDC alone does not propagate changes through the current HTTP sync/SSE service.
+
 ---
 
 ## 1. Intent & The Why
