@@ -28,7 +28,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build TypeScript packages
         run: pnpm exec turbo run build --filter='!@homedash/mobile'
-      - run: pnpm test
+      - name: Run tests with isolated performance budgets
+        run: node node_modules/turbo/bin/turbo run test --concurrency=1 -- --fileParallelism=false
       - name: Lint TypeScript packages
         run: pnpm exec turbo run lint --filter='!@homedash/mobile'
       - run: pnpm typecheck

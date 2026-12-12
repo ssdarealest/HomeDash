@@ -40,6 +40,7 @@ Continue on the existing clean `refactor/v2` checkout. The current environment h
 - [x] Repair the newly exposed Valkey Node/TypeScript integration launcher with a behavioral subprocess regression and preserve real-service assertions.
 - [x] Replace the unavailable MinIO image with a source build pinned to the verified official release and independent base-image digests. Preserve Compose settings and smoke checks.
 - [x] Observe actual Valkey and source-built MinIO acceptance in remote CI. Run `48902121847` passed Node, PostgreSQL, Valkey, secret scanning and Compose smoke. Flutter, dependency and broader release gates remain open.
+- [x] Diagnose recurring HLC/P2P wall-time failures on a documentation-only CI rerun. Serialize package/file scheduling, preserving performance limits and explicit concurrency cases. The uncached local full suite passed 373 tests with 119 integration skips across 15 tasks.
 
 ## Acceptance and publication
 
