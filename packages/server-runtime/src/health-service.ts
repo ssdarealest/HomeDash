@@ -4,6 +4,7 @@ import {
   MedicalAllergyCreate,
 } from '@homedash/protocol';
 import { InMemoryVitalsRepository, type VitalsRepository } from './repositories/vitals-repository';
+import { InMemoryAllergyRepository, type AllergyRepository } from './repositories/allergy-repository';
 
 export interface MedicationRecord {
   id: string;
@@ -71,11 +72,12 @@ export class HealthService {
   private medications = new Map<string, MedicationRecord>();
   private medicationLogs = new Map<string, MedicationLogRecord>();
   private shifts = new Map<string, CaregiverShiftRecord>();
-  private allergies = new Map<string, MedicalAllergyRecord>();
   private readonly vitalsRepository: VitalsRepository;
+  private readonly allergyRepository: AllergyRepository;
 
-  constructor(options: { vitalsRepository?: VitalsRepository } = {}) {
+  constructor(options: { vitalsRepository?: VitalsRepository; allergyRepository?: AllergyRepository } = {}) {
     this.vitalsRepository = options.vitalsRepository ?? new InMemoryVitalsRepository();
+    this.allergyRepository = options.allergyRepository ?? new InMemoryAllergyRepository();
   }
 
   // --- Medications ---
@@ -337,25 +339,12 @@ export class HealthService {
     householdId: string,
     memberId?: string
   ): Promise<MedicalAllergyRecord[]> {
-    return Array.from(this.allergies.values()).filter(
-      (a) => a.householdId === householdId && (!memberId || a.memberId === memberId)
-    );
+    return this.allergyRepository.getAllergies(householdId, memberId);
   }
 
   async createAllergy(
     input: MedicalAllergyCreate & { householdId: string }
   ): Promise<MedicalAllergyRecord> {
-    const id = crypto.randomUUID();
-    const record: MedicalAllergyRecord = {
-      id,
-      householdId: input.householdId,
-      memberId: input.memberId,
-      allergen: input.allergen,
-      severity: input.severity,
-      reactionDescription: input.reactionDescription,
-      createdAt: new Date().toISOString(),
-    };
-    this.allergies.set(id, record);
-    return record;
+    return this.allergyRepository.createAllergy(input);
   }
 }

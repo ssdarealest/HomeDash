@@ -21,3 +21,5 @@ export * from './repositories/postgres-finance-ledger-repository';
 export * from './repositories/money-command-error';
 export * from './repositories/vitals-repository';
 export * from './repositories/postgres-vitals-repository';
+export * from './repositories/allergy-repository';
+export * from './repositories/postgres-allergy-repository';

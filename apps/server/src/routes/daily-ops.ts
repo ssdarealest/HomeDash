@@ -17,6 +17,7 @@ import {
   MoneyCommandError,
   PostgresDailyMoneyRepository,
   PostgresFinanceLedgerRepository,
+  PostgresAllergyRepository,
   getRlsTransaction,
   rlsContextMiddleware,
 } from '@homedash/server-runtime';
@@ -150,7 +151,10 @@ export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
       if (data.householdId !== session.householdId) {
         return c.json({ error: 'Forbidden: household mismatch' }, 403);
       }
-      const result = await dailyOpsService.createMealPlan(data);
+      const allergies = opts.runtimeDatabase
+        ? await new PostgresAllergyRepository(getRlsTransaction(c)).getAllergies(session.householdId)
+        : undefined;
+      const result = await dailyOpsService.createMealPlan(data, allergies);
       return c.json(result, 201);
     }
   );

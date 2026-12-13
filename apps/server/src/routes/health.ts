@@ -16,6 +16,8 @@ import {
   PostgresVitalsRepository,
   rlsContextMiddleware,
   VitalsInputError,
+  PostgresAllergyRepository,
+  AllergyInputError,
   type SessionPayload,
 } from '@homedash/server-runtime';
 import { z } from 'zod';
@@ -52,15 +54,19 @@ export function createHealthRouter(opts: HealthRouterOptions) {
   const { healthService, jwtSecret } = opts;
   const health = (c: Context) => {
     const session = c.get('session' as any) as SessionPayload;
-    const vitalsRoute = c.req.path.endsWith('/vitals') || c.req.path.endsWith('/vitals/trends');
-    const service = opts.runtimeDatabase && vitalsRoute
-      ? new HealthService({ vitalsRepository: new PostgresVitalsRepository(getRlsTransaction(c), session.role === 'caregiver_guest') })
+    const persistentRoute = c.req.path.endsWith('/vitals') || c.req.path.endsWith('/vitals/trends') || c.req.path.endsWith('/allergies');
+    const service = opts.runtimeDatabase && persistentRoute
+      ? new HealthService({
+        vitalsRepository: new PostgresVitalsRepository(getRlsTransaction(c), session.role === 'caregiver_guest'),
+        allergyRepository: new PostgresAllergyRepository(getRlsTransaction(c)),
+      })
       : healthService;
     return new AuthorizedHealthService(service, session);
   };
   router.onError((error, c) => {
     if (error instanceof AccessDeniedError) return c.json({ error: error.message }, 403);
     if (error instanceof VitalsInputError) return c.json({ error: error.message }, 400);
+    if (error instanceof AllergyInputError) return c.json({ error: error.message }, 400);
     throw error;
   });
 
@@ -206,6 +212,7 @@ export function createHealthRouter(opts: HealthRouterOptions) {
   });
 
   // --- Allergies ---
+  if (opts.runtimeDatabase) router.use('/allergies', rlsContextMiddleware(() => opts.runtimeDatabase!));
   router.get('/allergies', async (c) => {
     const memberId = c.req.query('memberId');
     const allergies = await health(c).getAllergies(memberId);

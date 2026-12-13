@@ -64,6 +64,13 @@
       "when": 1797126342219,
       "tag": "0008_vitals_persistence",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797131160735,
+      "tag": "0009_allergy_persistence",
+      "breakpoints": true
     }
   ]
 }

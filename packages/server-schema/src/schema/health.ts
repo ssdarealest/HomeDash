@@ -72,10 +72,13 @@ export const vitalsLogs = pgTable('vitals_logs', {
 export const medicalAllergies = pgTable('medical_allergies', {
   id: uuid('id').defaultRandom().primaryKey(),
   householdId: uuid('household_id').references(() => households.id, { onDelete: 'cascade' }).notNull(),
-  memberId: uuid('member_id').references(() => householdMembers.id, { onDelete: 'cascade' }).notNull(),
+  memberId: uuid('member_id').notNull(),
   allergen: varchar('allergen', { length: 100 }).notNull(),
   severity: allergySeverityEnum('severity').default('critical').notNull(),
   reactionDescription: text('reaction_description'),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}, table => [
+  foreignKey({ name: 'allergy_member_household_scope', columns: [table.memberId, table.householdId],
+    foreignColumns: [householdMembers.id, householdMembers.householdId] }).onDelete('cascade'),
+]);

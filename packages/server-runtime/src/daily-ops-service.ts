@@ -187,7 +187,8 @@ export class DailyOpsService {
   }
 
   async createMealPlan(
-    input: MealPlanCreate
+    input: MealPlanCreate,
+    allergies?: AllergyLookup[]
   ): Promise<{ mealPlan: MealPlanRecord; allergenWarnings: AllergenWarning[] }> {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
@@ -206,7 +207,7 @@ export class DailyOpsService {
     const warnings: AllergenWarning[] = [];
     const textToScan = `${input.recipeTitle} ${input.notes || ''}`.toLowerCase();
 
-    const householdAllergies = this.options.getAllergies
+    const householdAllergies = allergies ?? (this.options.getAllergies
       ? await this.options.getAllergies(input.householdId)
       : [
           // Default test allergy fixture if none supplied
@@ -215,7 +216,7 @@ export class DailyOpsService {
             allergen: 'Peanut',
             severity: 'critical',
           },
-        ];
+        ]);
 
     const escapeRegex = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

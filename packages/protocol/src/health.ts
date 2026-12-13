@@ -46,8 +46,10 @@ export type AllergySeverity = z.infer<typeof AllergySeveritySchema>;
 
 export const MedicalAllergyCreateSchema = z.object({
   memberId: z.string().uuid(),
-  allergen: z.string().min(1).max(100),
+  allergen: z.string().min(1).max(100)
+    .refine(value => !/[\u0000\ud800-\udfff]/u.test(value), 'Use valid Unicode text without NUL'),
   severity: AllergySeveritySchema.default('critical'),
-  reactionDescription: z.string().optional(),
+  reactionDescription: z.string()
+    .refine(value => !/[\u0000\ud800-\udfff]/u.test(value), 'Use valid Unicode text without NUL').optional(),
 });
 export type MedicalAllergyCreate = z.infer<typeof MedicalAllergyCreateSchema>;

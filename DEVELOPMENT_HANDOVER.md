@@ -2,6 +2,20 @@
 
 Prepared on **December 11, 2026 (UTC)** for an agent taking over the rework on `refactor/v2`.
 
+## Allergy persistence on December 11, 2026, Asia/Bangkok
+
+Task 4 now persists allergy create/list through an injected `AllergyRepository` and the existing finite authenticated request transaction. Separate application instances and reconstructed restricted connections read committed records. Ordinary admin/senior/teen health permissions are preserved. Caregivers read only live allergies for their signed active non-guest patient with `read`. Guest mutations and household journal access remain denied. Medications, medication logs and shifts still need persistence.
+
+Migration `0009_allergy_persistence` adds the composite patient/household foreign key and scoped caregiver SELECT policy. Invalid legacy cross-household references stop the upgrade atomically for correction. Valid rows and tombstones survive repeated upgrades. Migrations `0000`–`0008` retain their contents. Ordinary writes retain the existing invoker CDC trigger, so allergy and journal commit or roll back together. Patient checks hold a shared member lock and recheck active membership after insertion/CDC. Expiry during a blocked write rolls back both rows. Token expiry returns 401 and patient expiry returns 400.
+
+Severity still defaults to `critical`. Text keeps the existing 100 UTF-16 code-unit allergen limit and optional descriptions. NUL and unpaired surrogate input is rejected before PostgreSQL can reject or replace it. UUID filters are validated, and list operations exclude soft-deleted records. Review exposed that meal planning still read the old allergy map. Its existing warning scan now receives persisted allergies through the current meal request transaction. Meal-plan storage remains in memory. A restricted HTTP regression failed before the correction and now passes across applications, including foreign-household and deleted-allergy exclusions.
+
+The new suites cover 15 restricted-login HTTP cases, ten populated/invalid-legacy migration cases and six protocol/repository cases. Initial regressions reproduced lost records across instances, missing composite scope, accepted invalid legacy rows, missing caregiver SQL reads, exposed guest tombstones and unpersistable text. Independent review found the meal-warning regression and found no further material issue after correction. Both new PostgreSQL suites are explicitly included in CI.
+
+Final uncached serial verification on portable Node 24.22.2 and PostgreSQL 17.7 passed **674 package tests with 11 Valkey-dependent skips**, plus the OpenAPI build fixture. Typecheck passed all 15 tasks, non-mobile builds passed eight and Drizzle reports no schema drift. All 278 installed licenses pass the allowlist; license-check regressions pass ten cases with one Windows-inapplicable skip. Dependency audit still reports eight advisories with two critical, two high and four moderate. Current-head CI results follow publication.
+
+Native/offline integration, complete role/resource policies and authority/write ordering remain open. Continue with the coupled medication stock/log/idempotency and shift assignment workflows, then meal-plan, vault/break-glass, notification/ingest and durable HTTP sync repositories. Existing Flutter parsing/formatting and eight dependency advisories remain release gates.
+
 ## Vitals persistence on December 11, 2026, Asia/Bangkok
 
 Task 4 now persists vital create/list/trend operations through an injected `VitalsRepository` and the existing finite authenticated RLS transaction. Reconstructed applications and separate restricted connections read the same committed history. Soft-deleted readings are excluded. Existing ordinary roles retain household health access. Caregivers read only their signed active patient with `read` and record only with both `read` and `record-vitals`; they cannot update/delete readings or read/write household CDC directly. Other health operations still use their existing in-memory state.

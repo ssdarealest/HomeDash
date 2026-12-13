@@ -151,6 +151,8 @@ jobs:
           pnpm --filter @homedash/server exec vitest run test/finance-ledger.integration.test.ts --fileParallelism=false
           pnpm --filter @homedash/server exec vitest run test/vitals.integration.test.ts --fileParallelism=false
           pnpm --filter @homedash/server-schema exec vitest run test/vitals-migration.integration.test.ts --fileParallelism=false
+          pnpm --filter @homedash/server exec vitest run test/allergies.integration.test.ts --fileParallelism=false
+          pnpm --filter @homedash/server-schema exec vitest run test/allergy-migration.integration.test.ts --fileParallelism=false
           pnpm --filter @homedash/server-schema exec vitest run test/provision.integration.test.ts --fileParallelism=false
 
   valkey-integration:
