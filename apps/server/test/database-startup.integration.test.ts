@@ -56,6 +56,83 @@ describe.skipIf(!databaseUrl)('Database startup credential validation', () => {
     await expect(validate()).resolves.toBeUndefined();
   });
 
+  it('installs a dedicated non-login executor and an inaccessible, pinned vitals trigger', async () => {
+    const [trigger] = await owner`SELECT r.rolcanlogin, r.rolbypassrls, p.prosecdef,
+      p.proconfig, pg_get_userbyid(p.proowner) AS owner,
+      has_function_privilege(${runtimeRole},p.oid,'EXECUTE') AS runtime_execute,
+      has_function_privilege(${authRole},p.oid,'EXECUTE') AS auth_execute
+      FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
+      JOIN pg_roles r ON r.oid=p.proowner
+      WHERE t.tgrelid='public.vitals_logs'::regclass AND t.tgname='trg_sync_vitals_logs'`;
+    expect(trigger).toEqual({ rolcanlogin: false, rolbypassrls: false, prosecdef: true,
+      proconfig: ['search_path=pg_catalog, pg_temp'], owner: 'homedash_vitals_cdc',
+      runtime_execute: false, auth_execute: false });
+  });
+
+  it('rejects changed vitals trigger code identity, execution authority and source binding', async () => {
+    await rejectsChange(
+      () => owner`ALTER FUNCTION public.fn_record_vitals_sync_change() SECURITY INVOKER`,
+      () => owner`ALTER FUNCTION public.fn_record_vitals_sync_change() SECURITY DEFINER`,
+    );
+    await rejectsChange(
+      () => owner`ALTER FUNCTION public.fn_record_vitals_sync_change() SET search_path=public,pg_temp`,
+      () => owner`ALTER FUNCTION public.fn_record_vitals_sync_change() SET search_path=pg_catalog,pg_temp`,
+    );
+    await rejectsChange(
+      () => owner`GRANT EXECUTE ON FUNCTION public.fn_record_vitals_sync_change() TO PUBLIC`,
+      () => owner`REVOKE EXECUTE ON FUNCTION public.fn_record_vitals_sync_change() FROM PUBLIC`,
+    );
+    await rejectsChange(
+      () => owner`ALTER TABLE public.vitals_logs DISABLE TRIGGER trg_sync_vitals_logs`,
+      () => owner`ALTER TABLE public.vitals_logs ENABLE TRIGGER trg_sync_vitals_logs`,
+    );
+    await rejectsChange(
+      () => owner`CREATE OR REPLACE TRIGGER trg_sync_vitals_logs AFTER INSERT OR UPDATE OR DELETE ON public.vitals_logs
+        FOR EACH ROW EXECUTE FUNCTION public.fn_record_sync_change()`,
+      () => owner`CREATE OR REPLACE TRIGGER trg_sync_vitals_logs AFTER INSERT OR UPDATE OR DELETE ON public.vitals_logs
+        FOR EACH ROW EXECUTE FUNCTION public.fn_record_vitals_sync_change()`,
+    );
+  });
+
+  it('rejects missing or additional authority on the vitals journal executor', async () => {
+    await rejectsChange(
+      () => owner`REVOKE INSERT ON public.sync_changes FROM homedash_vitals_cdc`,
+      () => owner`GRANT INSERT ON public.sync_changes TO homedash_vitals_cdc`,
+    );
+    await rejectsChange(
+      () => owner`GRANT SELECT ON public.sync_changes TO homedash_vitals_cdc`,
+      () => owner`REVOKE SELECT ON public.sync_changes FROM homedash_vitals_cdc`,
+    );
+    await rejectsChange(
+      () => owner`GRANT UPDATE ON public.vitals_logs TO homedash_vitals_cdc`,
+      () => owner`REVOKE UPDATE ON public.vitals_logs FROM homedash_vitals_cdc`,
+    );
+    await rejectsChange(
+      () => owner`GRANT SELECT ON SEQUENCE public.sync_changes_id_seq TO homedash_vitals_cdc`,
+      () => owner`REVOKE SELECT ON SEQUENCE public.sync_changes_id_seq FROM homedash_vitals_cdc`,
+    );
+    await rejectsChange(
+      () => owner`GRANT CREATE ON SCHEMA public TO homedash_vitals_cdc`,
+      () => owner`REVOKE CREATE ON SCHEMA public FROM homedash_vitals_cdc`,
+    );
+    await rejectsChange(
+      () => owner`GRANT CREATE ON SCHEMA pg_catalog TO homedash_vitals_cdc`,
+      () => owner`REVOKE CREATE ON SCHEMA pg_catalog FROM homedash_vitals_cdc`,
+    );
+    await rejectsChange(
+      () => owner`GRANT SELECT ON pg_catalog.pg_authid TO homedash_vitals_cdc`,
+      () => owner`REVOKE SELECT ON pg_catalog.pg_authid FROM homedash_vitals_cdc`,
+    );
+    await rejectsChange(
+      () => owner`ALTER ROLE homedash_vitals_cdc LOGIN`,
+      () => owner`ALTER ROLE homedash_vitals_cdc NOLOGIN`,
+    );
+    await rejectsChange(
+      () => owner`GRANT homedash_vitals_cdc TO ${owner(runtimeRole)}`,
+      () => owner`REVOKE homedash_vitals_cdc FROM ${owner(runtimeRole)}`,
+    );
+  });
+
   it('provisions journal allocation without sequence read or reset privileges', async () => {
     await expect(runtime.sql`SELECT nextval('public.sync_changes_id_seq')::text AS id`)
       .resolves.toEqual([{ id: '1' }]);

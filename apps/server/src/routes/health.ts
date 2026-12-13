@@ -12,13 +12,19 @@ import {
   HealthService,
   AuthorizedHealthService,
   AccessDeniedError,
+  getRlsTransaction,
+  PostgresVitalsRepository,
+  rlsContextMiddleware,
+  VitalsInputError,
   type SessionPayload,
 } from '@homedash/server-runtime';
 import { z } from 'zod';
+import type postgres from 'postgres';
 
 export interface HealthRouterOptions {
   healthService: HealthService;
   jwtSecret: string;
+  runtimeDatabase?: postgres.Sql;
 }
 
 const MedicationCreateInputSchema = z.object({
@@ -44,9 +50,17 @@ const CaregiverShiftCreateInputSchema = z.object({
 export function createHealthRouter(opts: HealthRouterOptions) {
   const router = new Hono();
   const { healthService, jwtSecret } = opts;
-  const health = (c: Context) => new AuthorizedHealthService(healthService, c.get('session' as any) as SessionPayload);
+  const health = (c: Context) => {
+    const session = c.get('session' as any) as SessionPayload;
+    const vitalsRoute = c.req.path.endsWith('/vitals') || c.req.path.endsWith('/vitals/trends');
+    const service = opts.runtimeDatabase && vitalsRoute
+      ? new HealthService({ vitalsRepository: new PostgresVitalsRepository(getRlsTransaction(c), session.role === 'caregiver_guest') })
+      : healthService;
+    return new AuthorizedHealthService(service, session);
+  };
   router.onError((error, c) => {
     if (error instanceof AccessDeniedError) return c.json({ error: error.message }, 403);
+    if (error instanceof VitalsInputError) return c.json({ error: error.message }, 400);
     throw error;
   });
 
@@ -155,6 +169,10 @@ export function createHealthRouter(opts: HealthRouterOptions) {
   });
 
   // --- Vitals ---
+  if (opts.runtimeDatabase) {
+    router.use('/vitals', rlsContextMiddleware(() => opts.runtimeDatabase!));
+    router.use('/vitals/trends', rlsContextMiddleware(() => opts.runtimeDatabase!));
+  }
   router.get('/vitals', async (c) => {
     const memberId = c.req.query('memberId');
     const vitalType = c.req.query('vitalType');

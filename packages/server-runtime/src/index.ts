@@ -19,3 +19,5 @@ export * from './repositories/postgres-daily-money-repository';
 export * from './repositories/finance-ledger-repository';
 export * from './repositories/postgres-finance-ledger-repository';
 export * from './repositories/money-command-error';
+export * from './repositories/vitals-repository';
+export * from './repositories/postgres-vitals-repository';

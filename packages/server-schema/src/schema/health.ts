@@ -1,4 +1,5 @@
-import { pgTable, uuid, varchar, text, integer, boolean, numeric, timestamp, pgEnum } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, text, integer, boolean, numeric, timestamp, pgEnum, foreignKey, check } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import { households, householdMembers } from './households';
 
 export const medicationStatusEnum = pgEnum('medication_status', ['taken', 'skipped', 'snoozed', 'missed_escalated']);
@@ -52,7 +53,7 @@ export const caregiverShifts = pgTable('caregiver_shifts', {
 export const vitalsLogs = pgTable('vitals_logs', {
   id: uuid('id').defaultRandom().primaryKey(),
   householdId: uuid('household_id').references(() => households.id, { onDelete: 'cascade' }).notNull(),
-  memberId: uuid('member_id').references(() => householdMembers.id, { onDelete: 'cascade' }).notNull(),
+  memberId: uuid('member_id').notNull(),
   vitalType: vitalTypeEnum('vital_type').notNull(),
   valuePrimary: numeric('value_primary', { precision: 6, scale: 2 }).notNull(),
   valueSecondary: numeric('value_secondary', { precision: 6, scale: 2 }),
@@ -61,7 +62,12 @@ export const vitalsLogs = pgTable('vitals_logs', {
   notes: text('notes'),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}, table => [
+  foreignKey({ name: 'vitals_member_household_scope', columns: [table.memberId, table.householdId],
+    foreignColumns: [householdMembers.id, householdMembers.householdId] }).onDelete('cascade'),
+  check('vitals_primary_finite', sql`${table.valuePrimary} BETWEEN -9999.99 AND 9999.99`),
+  check('vitals_secondary_finite', sql`${table.valueSecondary} IS NULL OR ${table.valueSecondary} BETWEEN -9999.99 AND 9999.99`),
+]);
 
 export const medicalAllergies = pgTable('medical_allergies', {
   id: uuid('id').defaultRandom().primaryKey(),

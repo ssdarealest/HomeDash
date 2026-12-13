@@ -3,6 +3,7 @@ import {
   VitalsLogCreate,
   MedicalAllergyCreate,
 } from '@homedash/protocol';
+import { InMemoryVitalsRepository, type VitalsRepository } from './repositories/vitals-repository';
 
 export interface MedicationRecord {
   id: string;
@@ -70,8 +71,12 @@ export class HealthService {
   private medications = new Map<string, MedicationRecord>();
   private medicationLogs = new Map<string, MedicationLogRecord>();
   private shifts = new Map<string, CaregiverShiftRecord>();
-  private vitals = new Map<string, VitalsLogRecord>();
   private allergies = new Map<string, MedicalAllergyRecord>();
+  private readonly vitalsRepository: VitalsRepository;
+
+  constructor(options: { vitalsRepository?: VitalsRepository } = {}) {
+    this.vitalsRepository = options.vitalsRepository ?? new InMemoryVitalsRepository();
+  }
 
   // --- Medications ---
   async getMedications(householdId: string, patientMemberId?: string): Promise<MedicationRecord[]> {
@@ -282,31 +287,11 @@ export class HealthService {
     memberId?: string,
     vitalType?: string
   ): Promise<VitalsLogRecord[]> {
-    return Array.from(this.vitals.values()).filter(
-      (v) =>
-        v.householdId === householdId &&
-        (!memberId || v.memberId === memberId) &&
-        (!vitalType || v.vitalType === vitalType)
-    );
+    return this.vitalsRepository.getVitals(householdId, memberId, vitalType);
   }
 
   async logVitals(input: VitalsLogCreate & { householdId: string }): Promise<VitalsLogRecord> {
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
-    const record: VitalsLogRecord = {
-      id,
-      householdId: input.householdId,
-      memberId: input.memberId,
-      vitalType: input.vitalType,
-      valuePrimary: input.valuePrimary,
-      valueSecondary: input.valueSecondary,
-      unit: input.unit,
-      notes: input.notes,
-      recordedAt: input.recordedAt || now,
-      createdAt: now,
-    };
-    this.vitals.set(id, record);
-    return record;
+    return this.vitalsRepository.logVitals(input);
   }
 
   async getVitalsTrends(

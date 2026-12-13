@@ -209,6 +209,7 @@ export function createApp(opts?: AppOptions) {
   const healthRouter = createHealthRouter({
     healthService,
     jwtSecret,
+    runtimeDatabase: opts?.runtimeDatabase,
   });
   app.route('/api/v1/health', healthRouter);
 

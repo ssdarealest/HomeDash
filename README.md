@@ -9,7 +9,7 @@
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg?logo=docker)](https://www.docker.com/)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPLv3-green.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-The vision and phase list below include planned and historical scope. Backend finance accounts, transactions, utility bills, grocery commands and chore rewards now persist through authenticated PostgreSQL transactions. Native/offline synchronization, chore recurrence generation and production Android ingestion remain unfinished. Current behavior and remaining release gates are recorded in the rework plan and finance ledger contract. [Rework plan](REWORK_PLAN.md), [finance ledger contract](docs/superpowers/plans/2026-12-11-finance-ledger-persistence.md)
+The vision and phase list below include planned and historical scope. Backend finance accounts, transactions, utility bills, grocery commands, chore rewards and vitals create/list/trends now persist through authenticated PostgreSQL transactions. Vitals preserve patient scope for caregiver reads and explicitly granted recording, with CDC committed in the same transaction. Medications, dose logs, allergies and caregiver shifts still use in-memory state. Native/offline synchronization, chore recurrence generation and production Android ingestion remain unfinished. Current behavior and remaining release gates are recorded in the [rework plan](REWORK_PLAN.md), [finance ledger contract](docs/superpowers/plans/2026-12-11-finance-ledger-persistence.md) and [vitals contract](docs/superpowers/plans/2026-12-11-vitals-persistence.md).
 
 ---
 
@@ -25,7 +25,7 @@ Modern household management is fragmented across chaotic chat threads, generic n
    - **Teens**: Budgeting, chore tracking, academic checklists.
    - **Adults & Admins**: Full operational dashboard, finances, vault administration.
    - **Seniors**: High-contrast, large-touch interfaces with simplified workflows.
-   - **Caregivers & Guests**: Time-bound, HMAC-signed magic links strictly quarantined from sensitive financial and vault modules.
+   - **Caregivers & Guests**: Time-bound, one-use persisted invitations with patient/action-scoped sessions strictly quarantined from sensitive financial and vault modules.
 5. **Frictionless Self-Hosting**: 1-click Docker Compose deployment with automated PostgreSQL migrations, Row-Level Security (RLS), Change Data Capture (CDC), MinIO S3 object storage, Valkey caching, and Caddy reverse proxy with automatic TLS.
 
 ---
@@ -101,8 +101,8 @@ HomeDash/
 | **Zero-Knowledge Vault** | Client-side AES-256-GCM envelope encryption with unique data encryption keys (DEK). |
 | **Key Derivation** | Argon2id KDF with high memory cost parameters. |
 | **Session Security** | Pure Web Crypto JWT tokens signed with SHA-256 / Ed25519; WebAuthn Passkeys. |
-| **Caregiver Access** | Time-bound HMAC-SHA256 magic links with constant-time byte verification and single-use revocation cache. |
-| **Module Isolation** | Global middleware (`blockCaregiverFromSensitiveModules`) strictly prohibiting guests from finance and vault endpoints. |
+| **Caregiver Access** | Hashed opaque invitations consumed once in PostgreSQL; persisted sessions recheck patient, inviter, membership, action grants and expiry. Vitals RLS enforces the signed patient and read/recording actions. |
+| **Module Isolation** | Default-deny caregiver route capabilities and scoped health authorization; guests cannot access finance, vault or household sync/SSE. |
 
 ---
 
