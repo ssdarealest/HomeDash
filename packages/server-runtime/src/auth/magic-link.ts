@@ -10,6 +10,7 @@ export interface CaregiverTokenClaims {
   patientMemberId: string;
   caregiverName: string;
   role: 'caregiver_guest';
+  tokenId: string;
   expiresAt: number;
 }
 
@@ -46,6 +47,7 @@ async function computeHmacSha256(data: string, secret: string): Promise<string> 
     .replace(/\//g, '_');
 }
 
+/** @deprecated Legacy HMAC format; HTTP issuance/consumption uses persisted opaque tokens. */
 export async function generateCaregiverMagicToken(
   opts: CaregiverTokenOptions,
   secret: string
@@ -59,6 +61,7 @@ export async function generateCaregiverMagicToken(
     patientMemberId: opts.patientMemberId,
     caregiverName: opts.caregiverName,
     role: 'caregiver_guest',
+    tokenId: crypto.randomUUID(),
     expiresAt,
   };
 
@@ -70,6 +73,7 @@ export async function generateCaregiverMagicToken(
   return `${dataToSign}.${signature}`;
 }
 
+/** @deprecated Verifies only the legacy format; this never authorizes HTTP access. */
 export async function verifyCaregiverMagicToken(
   token: string,
   secret: string
@@ -96,8 +100,17 @@ export async function verifyCaregiverMagicToken(
       return null;
     }
 
+    const header = JSON.parse(base64UrlDecode(encodedHeader));
     const payload: CaregiverTokenClaims = JSON.parse(base64UrlDecode(encodedPayload));
-    if (Date.now() > payload.expiresAt) {
+    const nonempty = (value: unknown): value is string =>
+      typeof value === 'string' && value.trim().length > 0 && value.length <= 256;
+    if (
+      header.alg !== 'HS256' || header.typ !== 'CAREGIVER_MAGIC' ||
+      payload.role !== 'caregiver_guest' || !nonempty(payload.tokenId) ||
+      !nonempty(payload.householdId) || !nonempty(payload.patientMemberId) ||
+      !nonempty(payload.caregiverName) || !Number.isSafeInteger(payload.expiresAt) ||
+      Date.now() >= payload.expiresAt
+    ) {
       return null;
     }
 

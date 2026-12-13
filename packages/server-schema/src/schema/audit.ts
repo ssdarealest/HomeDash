@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, jsonb, timestamp } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, jsonb, timestamp, index } from 'drizzle-orm/pg-core';
 import { households, users } from './households';
 
 export const auditLogs = pgTable('audit_logs', {
@@ -11,4 +11,4 @@ export const auditLogs = pgTable('audit_logs', {
   detailsJson: jsonb('details_json').default({}).notNull(),
   ipAddress: varchar('ip_address', { length: 45 }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}, table => [index('audit_logs_target_time_idx').on(table.targetId, table.createdAt, table.id)]);

@@ -7,7 +7,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-homedash}
       POSTGRES_USER: ${POSTGRES_USER:-homedash}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-homedash_secret_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -18,6 +18,8 @@ services:
 
   valkey:
     image: valkey/valkey:8-alpine
+    # Auth replay/revocation records must survive restarts and must not be evicted.
+    command: ["valkey-server", "--appendonly", "yes", "--appendfsync", "always", "--maxmemory-policy", "noeviction"]
     restart: unless-stopped
     volumes:
       - valkeydata:/data
@@ -28,12 +30,13 @@ services:
       retries: 5
 
   minio:
-    image: minio/minio:RELEASE.2025-02-18T16-25-55Z
+    build:
+      context: ./minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-homedash_minio_admin}
-      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-homedash_minio_password}
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY must be set}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY must be set}
     volumes:
       - miniodata:/data
     healthcheck:
@@ -41,6 +44,20 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: apps/server/Dockerfile
+    restart: "no"
+    command: ["bun", "packages/server-schema/src/provision.ts"]
+    environment:
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?MIGRATION_DATABASE_URL must be set}
+      AUTH_DATABASE_PASSWORD: ${AUTH_DATABASE_PASSWORD:?AUTH_DATABASE_PASSWORD must be set}
+      RUNTIME_DATABASE_PASSWORD: ${RUNTIME_DATABASE_PASSWORD:?RUNTIME_DATABASE_PASSWORD must be set}
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   server:
     build:
@@ -50,19 +67,22 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
-      DATABASE_URL: postgres://${POSTGRES_USER:-homedash}:${POSTGRES_PASSWORD:-homedash_secret_password}@postgres:5432/${POSTGRES_DB:-homedash}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must identify the restricted runtime login}
+      AUTH_DATABASE_URL: ${AUTH_DATABASE_URL:?AUTH_DATABASE_URL must identify the restricted authentication login}
       VALKEY_URL: redis://valkey:6379
       MINIO_ENDPOINT: minio
       MINIO_PORT: 9000
       MINIO_USE_SSL: "false"
-      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-homedash_minio_admin}
-      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-homedash_minio_password}
-      JWT_SECRET: ${JWT_SECRET:-homedash_super_secret_jwt_key_at_least_32_bytes_long}
-      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-localhost}
-      WEBAUTHN_ORIGIN: ${WEBAUTHN_ORIGIN:-http://localhost}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY must be set}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY must be set}
+      BOOTSTRAP_SECRET: ${BOOTSTRAP_SECRET:-}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:?WEBAUTHN_RP_ID must be set}
+      WEBAUTHN_ORIGIN: ${WEBAUTHN_ORIGIN:?WEBAUTHN_ORIGIN must be set}
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS must be set}
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       valkey:
         condition: service_healthy
       minio:

@@ -26,14 +26,18 @@ export const VitalTypeSchema = z.enum([
 ]);
 export type VitalType = z.infer<typeof VitalTypeSchema>;
 
+const VitalValueSchema = z.number().finite().min(-9999.99).max(9999.99)
+  // Every supported nonzero value has a decimal representation within this range.
+  .refine(value => /^-?\d+(\.\d{1,2})?$/.test(String(value)), 'Use at most two decimal places');
+
 export const VitalsLogCreateSchema = z.object({
   memberId: z.string().uuid(),
   vitalType: VitalTypeSchema,
-  valuePrimary: z.number(),
-  valueSecondary: z.number().optional(),
+  valuePrimary: VitalValueSchema,
+  valueSecondary: VitalValueSchema.optional(),
   unit: z.string().min(1).max(20),
   notes: z.string().optional(),
-  recordedAt: z.string().datetime().optional(),
+  recordedAt: z.string().datetime().refine(value => !value.startsWith('0000-'), 'Year must be at least 0001').optional(),
 });
 export type VitalsLogCreate = z.infer<typeof VitalsLogCreateSchema>;
 
@@ -42,8 +46,10 @@ export type AllergySeverity = z.infer<typeof AllergySeveritySchema>;
 
 export const MedicalAllergyCreateSchema = z.object({
   memberId: z.string().uuid(),
-  allergen: z.string().min(1).max(100),
+  allergen: z.string().min(1).max(100)
+    .refine(value => !/[\u0000\ud800-\udfff]/u.test(value), 'Use valid Unicode text without NUL'),
   severity: AllergySeveritySchema.default('critical'),
-  reactionDescription: z.string().optional(),
+  reactionDescription: z.string()
+    .refine(value => !/[\u0000\ud800-\udfff]/u.test(value), 'Use valid Unicode text without NUL').optional(),
 });
 export type MedicalAllergyCreate = z.infer<typeof MedicalAllergyCreateSchema>;

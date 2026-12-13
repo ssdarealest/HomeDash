@@ -63,8 +63,8 @@ describe('PostgreSQL Drizzle Server Schema', () => {
     expect(schema.chores).toBeDefined();
   });
 
-  it('should define RLS policies for every secured table without orphaned tables or deadlocks', () => {
-    const rlsSql = readFileSync(join(__dirname, '../src/rls.sql'), 'utf-8');
+  it('retains expected RLS and CDC definitions in the versioned baseline', () => {
+    const rlsSql = readFileSync(join(__dirname, '../drizzle/0003_versioned_rls_context.sql'), 'utf-8');
 
     // Extract all tables enabled for RLS
     const enabledTables = Array.from(

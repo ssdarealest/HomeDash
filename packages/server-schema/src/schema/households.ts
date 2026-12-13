@@ -27,7 +27,7 @@ export const users = pgTable('users', {
   publicKeyX25519: varchar('public_key_x25519', { length: 256 }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}).enableRLS();
 
 export const householdMembers = pgTable(
   'household_members',
@@ -38,11 +38,14 @@ export const householdMembers = pgTable(
     role: userRoleEnum('role').default('teen_child').notNull(),
     displayName: varchar('display_name', { length: 80 }),
     isEmergencyContact: boolean('is_emergency_contact').default(false).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
     validUntil: timestamp('valid_until', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     unique('unique_household_user').on(t.householdId, t.userId),
+    unique('household_member_identity_scope').on(t.id, t.userId, t.householdId),
+    unique('household_member_household_scope').on(t.id, t.householdId),
   ]
 );

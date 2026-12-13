@@ -3,6 +3,8 @@ import {
   GroceryCheckout,
   MealPlanCreate,
 } from '@homedash/protocol';
+import { AccessDeniedError } from './authorization';
+import type { DailyMoneyRepository } from './repositories/daily-money-repository';
 
 export interface GroceryItemRecord {
   id: string;
@@ -56,6 +58,7 @@ export interface AllergyLookup {
 }
 
 export interface DailyOpsServiceOptions {
+  moneyRepository?: DailyMoneyRepository;
   getAllergies?: (householdId: string) => Promise<AllergyLookup[]>;
   logExpense?: (tx: {
     householdId: string;
@@ -86,12 +89,14 @@ export class DailyOpsService {
 
   // --- Grocery ---
   async getGroceryItems(householdId: string): Promise<GroceryItemRecord[]> {
+    if (this.options.moneyRepository) return this.options.moneyRepository.getGroceryItems(householdId);
     return Array.from(this.groceryItems.values()).filter(
       (item) => item.householdId === householdId && !item.isArchived
     );
   }
 
   async createGroceryItem(input: GroceryItemCreate): Promise<GroceryItemRecord> {
+    if (this.options.moneyRepository) return this.options.moneyRepository.createGroceryItem(input);
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const item: GroceryItemRecord = {
@@ -112,10 +117,13 @@ export class DailyOpsService {
   async checkGroceryItem(
     id: string,
     isChecked: boolean,
-    checkedByMemberId?: string
+    checkedByMemberId?: string,
+    householdId?: string
   ): Promise<GroceryItemRecord | null> {
+    if (this.options.moneyRepository) return this.options.moneyRepository.checkGroceryItem(id, isChecked, checkedByMemberId, householdId);
     const item = this.groceryItems.get(id);
     if (!item) return null;
+    if (householdId !== undefined && item.householdId !== householdId) throw new AccessDeniedError();
     item.isChecked = isChecked;
     item.checkedByMemberId = checkedByMemberId;
     item.checkedAt = isChecked ? new Date().toISOString() : undefined;
@@ -126,6 +134,7 @@ export class DailyOpsService {
   async checkoutGroceryList(
     checkout: GroceryCheckout
   ): Promise<{ archivedItemCount: number; expenseLogged: boolean; transactionId?: string }> {
+    if (this.options.moneyRepository) return this.options.moneyRepository.checkoutGroceryList(checkout);
     const items = Array.from(this.groceryItems.values()).filter(
       (item) => item.householdId === checkout.householdId && item.isChecked && !item.isArchived
     );
@@ -178,7 +187,8 @@ export class DailyOpsService {
   }
 
   async createMealPlan(
-    input: MealPlanCreate
+    input: MealPlanCreate,
+    allergies?: AllergyLookup[]
   ): Promise<{ mealPlan: MealPlanRecord; allergenWarnings: AllergenWarning[] }> {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
@@ -197,7 +207,7 @@ export class DailyOpsService {
     const warnings: AllergenWarning[] = [];
     const textToScan = `${input.recipeTitle} ${input.notes || ''}`.toLowerCase();
 
-    const householdAllergies = this.options.getAllergies
+    const householdAllergies = allergies ?? (this.options.getAllergies
       ? await this.options.getAllergies(input.householdId)
       : [
           // Default test allergy fixture if none supplied
@@ -206,7 +216,7 @@ export class DailyOpsService {
             allergen: 'Peanut',
             severity: 'critical',
           },
-        ];
+        ]);
 
     const escapeRegex = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -227,6 +237,7 @@ export class DailyOpsService {
 
   // --- Chores ---
   async getChores(householdId: string): Promise<ChoreRecord[]> {
+    if (this.options.moneyRepository) return this.options.moneyRepository.getChores(householdId);
     return Array.from(this.chores.values()).filter(
       (c) => c.householdId === householdId
     );
@@ -240,6 +251,7 @@ export class DailyOpsService {
     rewardPoints?: number;
     allowanceCents?: number;
   }): Promise<ChoreRecord> {
+    if (this.options.moneyRepository) return this.options.moneyRepository.createChore(input);
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const chore: ChoreRecord = {
@@ -259,9 +271,11 @@ export class DailyOpsService {
     return chore;
   }
 
-  async toggleChore(id: string, isCompleted: boolean): Promise<ChoreRecord | null> {
+  async toggleChore(id: string, isCompleted: boolean, householdId?: string): Promise<ChoreRecord | null> {
+    if (this.options.moneyRepository) return this.options.moneyRepository.toggleChore(id, isCompleted, householdId);
     const chore = this.chores.get(id);
     if (!chore) return null;
+    if (householdId !== undefined && chore.householdId !== householdId) throw new AccessDeniedError();
     chore.isCompleted = isCompleted;
     if (!isCompleted) {
       chore.verifiedByAdmin = false;
@@ -272,10 +286,13 @@ export class DailyOpsService {
 
   async verifyChore(
     id: string,
-    verified: boolean
+    verified: boolean,
+    householdId?: string
   ): Promise<{ chore: ChoreRecord; pointsAwarded: number; allowanceCreditedCents: number } | null> {
+    if (this.options.moneyRepository) return this.options.moneyRepository.verifyChore(id, verified, householdId);
     const chore = this.chores.get(id);
     if (!chore) return null;
+    if (householdId !== undefined && chore.householdId !== householdId) throw new AccessDeniedError();
 
     let pointsAwarded = 0;
     let allowanceCreditedCents = 0;
@@ -302,6 +319,7 @@ export class DailyOpsService {
   }
 
   async getMemberPoints(householdId: string, memberId: string): Promise<number> {
+    if (this.options.moneyRepository) return this.options.moneyRepository.getMemberPoints(householdId, memberId);
     let total = 0;
     for (const chore of this.chores.values()) {
       if (

@@ -3,6 +3,8 @@ import {
   VitalsLogCreate,
   MedicalAllergyCreate,
 } from '@homedash/protocol';
+import { InMemoryVitalsRepository, type VitalsRepository } from './repositories/vitals-repository';
+import { InMemoryAllergyRepository, type AllergyRepository } from './repositories/allergy-repository';
 
 export interface MedicationRecord {
   id: string;
@@ -70,13 +72,18 @@ export class HealthService {
   private medications = new Map<string, MedicationRecord>();
   private medicationLogs = new Map<string, MedicationLogRecord>();
   private shifts = new Map<string, CaregiverShiftRecord>();
-  private vitals = new Map<string, VitalsLogRecord>();
-  private allergies = new Map<string, MedicalAllergyRecord>();
+  private readonly vitalsRepository: VitalsRepository;
+  private readonly allergyRepository: AllergyRepository;
+
+  constructor(options: { vitalsRepository?: VitalsRepository; allergyRepository?: AllergyRepository } = {}) {
+    this.vitalsRepository = options.vitalsRepository ?? new InMemoryVitalsRepository();
+    this.allergyRepository = options.allergyRepository ?? new InMemoryAllergyRepository();
+  }
 
   // --- Medications ---
-  async getMedications(householdId: string): Promise<MedicationRecord[]> {
+  async getMedications(householdId: string, patientMemberId?: string): Promise<MedicationRecord[]> {
     return Array.from(this.medications.values()).filter(
-      (m) => m.householdId === householdId
+      (m) => m.householdId === householdId && (!patientMemberId || m.patientMemberId === patientMemberId)
     );
   }
 
@@ -200,18 +207,27 @@ export class HealthService {
 
   async getMedicationLogs(
     householdId: string,
-    medicationId?: string
+    medicationId?: string,
+    patientMemberId?: string
   ): Promise<MedicationLogRecord[]> {
     return Array.from(this.medicationLogs.values()).filter(
-      (l) => l.householdId === householdId && (!medicationId || l.medicationId === medicationId)
+      (l) => {
+        const medication = this.medications.get(l.medicationId);
+        return l.householdId === householdId && (!medicationId || l.medicationId === medicationId) &&
+          (!patientMemberId || medication?.householdId === householdId && medication.patientMemberId === patientMemberId);
+      }
     );
   }
 
   // --- Caregiver Shifts ---
-  async getShifts(householdId: string): Promise<CaregiverShiftRecord[]> {
+  async getShifts(householdId: string, patientMemberId?: string): Promise<CaregiverShiftRecord[]> {
     return Array.from(this.shifts.values()).filter(
-      (s) => s.householdId === householdId
+      (s) => s.householdId === householdId && (!patientMemberId || s.patientMemberId === patientMemberId)
     );
+  }
+
+  async getShift(id: string): Promise<CaregiverShiftRecord | null> {
+    return this.shifts.get(id) ?? null;
   }
 
   async createShift(input: {
@@ -273,31 +289,11 @@ export class HealthService {
     memberId?: string,
     vitalType?: string
   ): Promise<VitalsLogRecord[]> {
-    return Array.from(this.vitals.values()).filter(
-      (v) =>
-        v.householdId === householdId &&
-        (!memberId || v.memberId === memberId) &&
-        (!vitalType || v.vitalType === vitalType)
-    );
+    return this.vitalsRepository.getVitals(householdId, memberId, vitalType);
   }
 
   async logVitals(input: VitalsLogCreate & { householdId: string }): Promise<VitalsLogRecord> {
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
-    const record: VitalsLogRecord = {
-      id,
-      householdId: input.householdId,
-      memberId: input.memberId,
-      vitalType: input.vitalType,
-      valuePrimary: input.valuePrimary,
-      valueSecondary: input.valueSecondary,
-      unit: input.unit,
-      notes: input.notes,
-      recordedAt: input.recordedAt || now,
-      createdAt: now,
-    };
-    this.vitals.set(id, record);
-    return record;
+    return this.vitalsRepository.logVitals(input);
   }
 
   async getVitalsTrends(
@@ -343,25 +339,12 @@ export class HealthService {
     householdId: string,
     memberId?: string
   ): Promise<MedicalAllergyRecord[]> {
-    return Array.from(this.allergies.values()).filter(
-      (a) => a.householdId === householdId && (!memberId || a.memberId === memberId)
-    );
+    return this.allergyRepository.getAllergies(householdId, memberId);
   }
 
   async createAllergy(
     input: MedicalAllergyCreate & { householdId: string }
   ): Promise<MedicalAllergyRecord> {
-    const id = crypto.randomUUID();
-    const record: MedicalAllergyRecord = {
-      id,
-      householdId: input.householdId,
-      memberId: input.memberId,
-      allergen: input.allergen,
-      severity: input.severity,
-      reactionDescription: input.reactionDescription,
-      createdAt: new Date().toISOString(),
-    };
-    this.allergies.set(id, record);
-    return record;
+    return this.allergyRepository.createAllergy(input);
   }
 }

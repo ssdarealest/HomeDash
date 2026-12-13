@@ -1,183 +1,83 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
-import { signSessionJwt } from '@homedash/server-runtime';
+import { InMemoryCacheClient, signSessionJwt, generateCaregiverMagicToken } from '@homedash/server-runtime';
 
-describe('Auth REST Endpoints (/api/v1/auth)', () => {
-  const jwtSecret = 'test-jwt-secret-for-integration-testing-at-least-32-chars';
-  const app = createApp({ jwtSecret });
+// Lifecycle/concurrency/expiry cases now use real PostgreSQL in
+// caregivers.integration.test.ts. Do not retain an alternate cache-only flow.
+describe('Auth REST boundaries', () => {
+  const jwtSecret = 'auth-rest-boundary-fixture-secret';
+  const householdId = '22222222-2222-4222-8222-222222222222';
+  const patientMemberId = '33333333-3333-4333-8333-333333333333';
+  const userId = '11111111-1111-4111-8111-111111111111';
+  const headers = (token?: string) => ({ 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) });
+  const inviteBody = { patientMemberId, caregiverName: 'Fixture caregiver' };
 
-  it('should allow admin to generate caregiver invite magic link', async () => {
-    const adminToken = await signSessionJwt(
-      {
-        userId: '11111111-1111-1111-1111-111111111111',
-        householdId: '22222222-2222-2222-2222-222222222222',
-        role: 'admin',
-      },
-      jwtSecret
-    );
-
-    const res = await app.request('/api/v1/auth/caregiver/invite', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
-      },
-      body: JSON.stringify({
-        patientMemberId: '33333333-3333-3333-3333-333333333333',
-        caregiverName: 'Nurse Sarah',
-        ttlHours: 8,
-      }),
-    });
-
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.token).toBeDefined();
-    expect(body.inviteUrl).toContain(body.token);
-    expect(body.expiresAt).toBeDefined();
+  it('fails closed on caregiver creation and consumption without the persisted identity service', async () => {
+    const app = createApp({ jwtSecret });
+    const token = await signSessionJwt({ userId, householdId, role: 'admin' }, jwtSecret);
+    expect((await app.request('/api/v1/auth/caregiver/invite', { method: 'POST', headers: headers(token), body: JSON.stringify(inviteBody) })).status).toBe(503);
+    expect((await app.request('/api/v1/auth/caregiver/consume', { method: 'POST', headers: headers(), body: JSON.stringify({ token: 'a'.repeat(64) }) })).status).toBe(503);
   });
 
-  it('should forbid teen_child from creating caregiver invite', async () => {
-    const teenToken = await signSessionJwt(
-      {
-        userId: '55555555-5555-5555-5555-555555555555',
-        householdId: '22222222-2222-2222-2222-222222222222',
-        role: 'teen_child',
-      },
-      jwtSecret
-    );
-
-    const res = await app.request('/api/v1/auth/caregiver/invite', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${teenToken}`,
-      },
-      body: JSON.stringify({
-        patientMemberId: '33333333-3333-3333-3333-333333333333',
-        caregiverName: 'Nurse Sarah',
-      }),
-    });
-
-    expect(res.status).toBe(403);
+  it('denies non-admin caregiver invitation management', async () => {
+    const app = createApp({ jwtSecret });
+    const token = await signSessionJwt({ userId, householdId, role: 'teen_child' }, jwtSecret);
+    expect((await app.request('/api/v1/auth/caregiver/invite', { method: 'POST', headers: headers(token), body: JSON.stringify(inviteBody) })).status).toBe(403);
+    expect((await app.request('/api/v1/auth/caregiver/invitations', { headers: headers(token) })).status).toBe(403);
   });
 
-  it('should consume valid caregiver magic link and return caregiver_guest session', async () => {
-    // 1. Admin generates invite
-    const adminToken = await signSessionJwt(
-      {
-        userId: '11111111-1111-1111-1111-111111111111',
-        householdId: '22222222-2222-2222-2222-222222222222',
-        role: 'admin',
-      },
-      jwtSecret
-    );
-
-    const inviteRes = await app.request('/api/v1/auth/caregiver/invite', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
-      },
-      body: JSON.stringify({
-        patientMemberId: '33333333-3333-3333-3333-333333333333',
-        caregiverName: 'Nurse Sarah',
-        ttlHours: 4,
-      }),
-    });
-    const { token: magicToken } = await inviteRes.json();
-
-    // 2. Caregiver consumes token
-    const consumeRes = await app.request('/api/v1/auth/caregiver/consume', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: magicToken }),
-    });
-
-    expect(consumeRes.status).toBe(200);
-    const consumeBody = await consumeRes.json();
-    expect(consumeBody.sessionToken).toBeDefined();
-    expect(consumeBody.role).toBe('caregiver_guest');
-    expect(consumeBody.householdId).toBe('22222222-2222-2222-2222-222222222222');
-
-    // 3. Verify session works on /auth/me
-    const meRes = await app.request('/api/v1/auth/me', {
-      headers: { Authorization: `Bearer ${consumeBody.sessionToken}` },
-    });
-    expect(meRes.status).toBe(200);
-    const meBody = await meRes.json();
-    expect(meBody.role).toBe('caregiver_guest');
-    expect(meBody.isTemporaryCaregiver).toBe(true);
+  it('rejects old signed caregiver links with the generic invitation error', async () => {
+    const token = await generateCaregiverMagicToken({ householdId, patientMemberId, caregiverName: 'Legacy' }, jwtSecret);
+    const response = await createApp({ jwtSecret }).request('/api/v1/auth/caregiver/consume', { method: 'POST', headers: headers(), body: JSON.stringify({ token }) });
+    expect(response.status).toBe(401); expect(await response.json()).toEqual({ error: 'Invalid or expired invitation' });
   });
 
-  it('should reject invalid caregiver token on consume', async () => {
-    const res = await app.request('/api/v1/auth/caregiver/consume', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: 'invalid.tampered.token' }),
-    });
-    expect(res.status).toBe(401);
+  it('never trusts a legacy cache grant without persisted session authority', async () => {
+    const cache = new InMemoryCacheClient(); const grantId = crypto.randomUUID();
+    await cache.set(`auth:grant:${grantId}`, '{}', 3600);
+    const token = await signSessionJwt({ userId, householdId, patientMemberId, role: 'caregiver_guest', grantId, memberId: crypto.randomUUID(), caregiverActions: ['read'] }, jwtSecret);
+    const response = await createApp({ jwtSecret, authCache: cache }).request('/api/v1/auth/me', { headers: headers(token) });
+    expect(response.status).toBe(401);
   });
 
-  it('should generate WebAuthn passkey registration and login options', async () => {
-    const regRes = await app.request('/api/v1/auth/passkey/register/options', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        username: 'alice@homedash.local',
-        displayName: 'Alice Johnson',
-      }),
-    });
-    expect(regRes.status).toBe(200);
-    const regBody = await regRes.json();
-    expect(regBody.challenge).toBeDefined();
-    expect(regBody.rp.id).toBeDefined();
-
-    const loginRes = await app.request('/api/v1/auth/passkey/login/options', {
-      method: 'POST',
-    });
-    expect(loginRes.status).toBe(200);
-    const loginBody = await loginRes.json();
-    expect(loginBody.challenge).toBeDefined();
+  it('requires authentication for passkey registration options', async () => {
+    expect((await createApp({ jwtSecret }).request('/api/v1/auth/passkey/register/options', { method: 'POST', headers: headers(), body: '{}' })).status).toBe(401);
   });
 
-  it('should prevent replay of consumed caregiver magic link token', async () => {
-    const adminToken = await signSessionJwt(
-      {
-        userId: '11111111-1111-1111-1111-111111111111',
-        householdId: '22222222-2222-2222-2222-222222222222',
-        role: 'admin',
-      },
-      jwtSecret
-    );
+  it('fails closed on passkey options without a persisted identity repository', async () => {
+    const app = createApp({ jwtSecret });
+    const token = await signSessionJwt({ userId, householdId, role: 'admin' }, jwtSecret);
+    expect((await app.request('/api/v1/auth/passkey/register/options', { method: 'POST', headers: headers(token), body: '{}' })).status).toBe(503);
+    expect((await app.request('/api/v1/auth/passkey/login/options', { method: 'POST' })).status).toBe(503);
+  });
 
-    const inviteRes = await app.request('/api/v1/auth/caregiver/invite', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
-      },
-      body: JSON.stringify({
-        patientMemberId: '33333333-3333-3333-3333-333333333333',
-        caregiverName: 'Nurse Replay Test',
-        ttlHours: 4,
-      }),
-    });
-    const { token } = await inviteRes.json();
+  it.each(['/api/v1/auth/me', '/api/v1/realtime/stream', '/realtime/stream'])('rejects query-string bearer credentials at %s', async path => {
+    const token = await signSessionJwt({ userId, householdId, role: 'admin' }, jwtSecret);
+    expect((await createApp({ jwtSecret }).request(`${path}?token=${token}`)).status).toBe(401);
+  });
 
-    // First consumption succeeds
-    const firstConsume = await app.request('/api/v1/auth/caregiver/consume', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token }),
-    });
-    expect(firstConsume.status).toBe(200);
+  it('rejects malformed and unknown refresh credentials generically', async () => {
+    const app = createApp({ jwtSecret });
+    for (const refreshToken of ['invalid', 'a'.repeat(64)]) {
+      const response = await app.request('/api/v1/auth/refresh', { method: 'POST', headers: headers(), body: JSON.stringify({ refreshToken }) });
+      expect(response.status).toBe(401); expect(await response.json()).toEqual({ error: 'Invalid or expired session' });
+    }
+  });
+});
 
-    // Second consumption (replay) must be rejected
-    const secondConsume = await app.request('/api/v1/auth/caregiver/consume', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token }),
-    });
-    expect(secondConsume.status).toBe(401);
+describe('Access session revocation', () => {
+  it('revokes only the logged-out session across replicas, including SSE', async () => {
+    const jwtSecret = 'shared-revocation-test-secret';
+    const cache = new InMemoryCacheClient();
+    const first = createApp({ jwtSecret, authCache: cache });
+    const second = createApp({ jwtSecret, authCache: cache });
+    const payload = { userId: 'user-1', householdId: 'household-1', role: 'admin' as const };
+    const token = await signSessionJwt(payload, jwtSecret);
+    const otherToken = await signSessionJwt(payload, jwtSecret);
+    expect((await first.request('/api/v1/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` } })).status).toBe(204);
+    for (const path of ['/api/v1/auth/me', '/api/v1/health/medications', '/api/v1/realtime/stream', '/realtime/stream']) {
+      expect((await second.request(path, { headers: { Authorization: `Bearer ${token}` } })).status, path).toBe(401);
+    }
+    expect((await second.request('/api/v1/auth/me', { headers: { Authorization: `Bearer ${otherToken}` } })).status).toBe(200);
   });
 });

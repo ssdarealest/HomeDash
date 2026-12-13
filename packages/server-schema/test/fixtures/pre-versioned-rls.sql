@@ -25,19 +25,23 @@ ALTER TABLE sync_changes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
 
 -- 2. Core Household & Member Access Policies
+DROP POLICY IF EXISTS household_access ON households;
 CREATE POLICY household_access ON households
     FOR ALL
     USING (id = NULLIF(current_setting('app.current_household_id', true), '')::UUID);
 
+DROP POLICY IF EXISTS household_modules_access ON household_modules;
 CREATE POLICY household_modules_access ON household_modules
     FOR ALL
     USING (household_id = NULLIF(current_setting('app.current_household_id', true), '')::UUID);
 
+DROP POLICY IF EXISTS household_members_isolation ON household_members;
 CREATE POLICY household_members_isolation ON household_members
     FOR ALL
     USING (household_id = NULLIF(current_setting('app.current_household_id', true), '')::UUID);
 
 -- 3. Base Multi-Tenant Isolation Policies
+DROP POLICY IF EXISTS household_tenant_isolation ON finance_accounts;
 CREATE POLICY household_tenant_isolation ON finance_accounts
     FOR ALL
     USING (
@@ -45,6 +49,7 @@ CREATE POLICY household_tenant_isolation ON finance_accounts
         AND current_setting('app.current_user_role', true) != 'caregiver_guest'
     );
 
+DROP POLICY IF EXISTS household_tenant_isolation ON finance_transactions;
 CREATE POLICY household_tenant_isolation ON finance_transactions
     FOR ALL
     USING (
@@ -52,6 +57,7 @@ CREATE POLICY household_tenant_isolation ON finance_transactions
         AND current_setting('app.current_user_role', true) != 'caregiver_guest'
     );
 
+DROP POLICY IF EXISTS household_tenant_isolation ON utility_bills;
 CREATE POLICY household_tenant_isolation ON utility_bills
     FOR ALL
     USING (
@@ -59,42 +65,52 @@ CREATE POLICY household_tenant_isolation ON utility_bills
         AND current_setting('app.current_user_role', true) != 'caregiver_guest'
     );
 
+DROP POLICY IF EXISTS household_tenant_isolation ON medications;
 CREATE POLICY household_tenant_isolation ON medications
     FOR ALL
     USING (household_id = NULLIF(current_setting('app.current_household_id', true), '')::UUID);
 
+DROP POLICY IF EXISTS household_tenant_isolation ON caregiver_shifts;
 CREATE POLICY household_tenant_isolation ON caregiver_shifts
     FOR ALL
     USING (household_id = NULLIF(current_setting('app.current_household_id', true), '')::UUID);
 
+DROP POLICY IF EXISTS household_tenant_isolation ON vitals_logs;
 CREATE POLICY household_tenant_isolation ON vitals_logs
     FOR ALL
     USING (household_id = NULLIF(current_setting('app.current_household_id', true), '')::UUID);
 
+DROP POLICY IF EXISTS household_tenant_isolation ON medical_allergies;
 CREATE POLICY household_tenant_isolation ON medical_allergies
     FOR ALL
     USING (household_id = NULLIF(current_setting('app.current_household_id', true), '')::UUID);
 
+DROP POLICY IF EXISTS household_tenant_isolation ON asset_renewals;
 CREATE POLICY household_tenant_isolation ON asset_renewals
     FOR ALL
     USING (household_id = NULLIF(current_setting('app.current_household_id', true), '')::UUID);
 
+DROP POLICY IF EXISTS household_tenant_isolation ON home_wiki_cards;
 CREATE POLICY household_tenant_isolation ON home_wiki_cards
     FOR ALL
     USING (household_id = NULLIF(current_setting('app.current_household_id', true), '')::UUID);
 
+DROP POLICY IF EXISTS household_tenant_isolation ON grocery_items;
 CREATE POLICY household_tenant_isolation ON grocery_items
     FOR ALL
     USING (household_id = NULLIF(current_setting('app.current_household_id', true), '')::UUID);
 
+DROP POLICY IF EXISTS household_tenant_isolation ON meal_plans;
 CREATE POLICY household_tenant_isolation ON meal_plans
     FOR ALL
     USING (household_id = NULLIF(current_setting('app.current_household_id', true), '')::UUID);
 
+DROP POLICY IF EXISTS household_tenant_isolation ON chores;
 CREATE POLICY household_tenant_isolation ON chores
     FOR ALL
     USING (household_id = NULLIF(current_setting('app.current_household_id', true), '')::UUID);
 
+DROP POLICY IF EXISTS household_tenant_isolation ON sync_changes;
 CREATE POLICY household_tenant_isolation ON sync_changes
     FOR ALL
     USING (
@@ -112,11 +128,13 @@ CREATE POLICY household_tenant_isolation ON sync_changes
         )
     );
 
+DROP POLICY IF EXISTS household_tenant_isolation ON audit_logs;
 CREATE POLICY household_tenant_isolation ON audit_logs
     FOR SELECT
     USING (household_id = NULLIF(current_setting('app.current_household_id', true), '')::UUID);
 
 -- 4. Zero-Knowledge Vault Access (Admin Only)
+DROP POLICY IF EXISTS vault_admin_access ON vault_items;
 CREATE POLICY vault_admin_access ON vault_items
     FOR ALL
     USING (
@@ -124,6 +142,7 @@ CREATE POLICY vault_admin_access ON vault_items
         AND current_setting('app.current_user_role', true) = 'admin'
     );
 
+DROP POLICY IF EXISTS vault_keys_access ON household_vault_keys;
 CREATE POLICY vault_keys_access ON household_vault_keys
     FOR ALL
     USING (
@@ -135,10 +154,12 @@ CREATE POLICY vault_keys_access ON household_vault_keys
     );
 
 -- 5. Break-Glass Requests Policy (Eliminates Escrow Deadlock)
+DROP POLICY IF EXISTS break_glass_select ON break_glass_requests;
 CREATE POLICY break_glass_select ON break_glass_requests
     FOR SELECT
     USING (household_id = NULLIF(current_setting('app.current_household_id', true), '')::UUID);
 
+DROP POLICY IF EXISTS break_glass_insert ON break_glass_requests;
 CREATE POLICY break_glass_insert ON break_glass_requests
     FOR INSERT
     WITH CHECK (
@@ -146,6 +167,7 @@ CREATE POLICY break_glass_insert ON break_glass_requests
         AND requester_user_id = NULLIF(current_setting('app.current_user_id', true), '')::UUID
     );
 
+DROP POLICY IF EXISTS break_glass_admin_update ON break_glass_requests;
 CREATE POLICY break_glass_admin_update ON break_glass_requests
     FOR UPDATE
     USING (
@@ -154,6 +176,7 @@ CREATE POLICY break_glass_admin_update ON break_glass_requests
     );
 
 -- 6. Break-Glass Escrow Access (Recipient can view their share only when request is approved, or admin can manage)
+DROP POLICY IF EXISTS vault_escrow_access ON vault_escrow_shares;
 CREATE POLICY vault_escrow_access ON vault_escrow_shares
     FOR SELECT
     USING (
@@ -172,6 +195,7 @@ CREATE POLICY vault_escrow_access ON vault_escrow_shares
         )
     );
 
+DROP POLICY IF EXISTS vault_escrow_admin_all ON vault_escrow_shares;
 CREATE POLICY vault_escrow_admin_all ON vault_escrow_shares
     FOR ALL
     USING (
@@ -180,6 +204,7 @@ CREATE POLICY vault_escrow_admin_all ON vault_escrow_shares
     );
 
 -- 7. Medication Logs (Admins, Seniors, and Caregivers can view, log, and update status)
+DROP POLICY IF EXISTS medication_caregiver_select ON medication_logs;
 CREATE POLICY medication_caregiver_select ON medication_logs
     FOR SELECT
     USING (
@@ -187,6 +212,7 @@ CREATE POLICY medication_caregiver_select ON medication_logs
         AND current_setting('app.current_user_role', true) IN ('admin', 'senior', 'caregiver_guest')
     );
 
+DROP POLICY IF EXISTS medication_caregiver_insert ON medication_logs;
 CREATE POLICY medication_caregiver_insert ON medication_logs
     FOR INSERT
     WITH CHECK (
@@ -194,6 +220,7 @@ CREATE POLICY medication_caregiver_insert ON medication_logs
         AND current_setting('app.current_user_role', true) IN ('admin', 'senior', 'caregiver_guest')
     );
 
+DROP POLICY IF EXISTS medication_caregiver_update ON medication_logs;
 CREATE POLICY medication_caregiver_update ON medication_logs
     FOR UPDATE
     USING (
@@ -201,6 +228,7 @@ CREATE POLICY medication_caregiver_update ON medication_logs
         AND current_setting('app.current_user_role', true) IN ('admin', 'senior', 'caregiver_guest')
     );
 
+DROP POLICY IF EXISTS medication_admin_delete ON medication_logs;
 CREATE POLICY medication_admin_delete ON medication_logs
     FOR DELETE
     USING (

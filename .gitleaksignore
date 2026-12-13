@@ -1,0 +1,4 @@
+# Public architecture prose falsely matched as a generic API key in this historical commit.
+35ac7595cb7ebf1ee683746b87a3ae763a3a9ec5:REWORK_PLAN.md:generic-api-key:248
+# Synthetic disposable Compose CI signing value, replaced with runtime generation.
+ed7fa62adbe966803bb4447fc342f5e1360a2912:.github/workflows/ci.yml:generic-api-key:197

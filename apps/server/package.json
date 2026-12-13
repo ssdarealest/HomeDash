@@ -9,21 +9,29 @@
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "test:integration": "vitest run test/auth.integration.test.ts",
+    "test:passkeys": "vitest run test/passkeys.integration.test.ts",
+    "typecheck": "tsc --noEmit",
+    "test:caregivers": "vitest run test/caregivers.integration.test.ts",
+    "test:rls": "vitest run test/rls.integration.test.ts",
+    "test:rate-limits": "vitest run test/auth-rate-limit.test.ts test/auth-rate-limit.integration.test.ts test/request-handler.test.ts",
+    "test:sessions": "vitest run test/account-sessions.integration.test.ts"
   },
   "dependencies": {
     "@homedash/protocol": "workspace:^",
     "@homedash/server-runtime": "workspace:^",
     "@homedash/server-schema": "workspace:^",
     "@homedash/shared": "workspace:^",
-    "hono": "catalog:",
     "@hono/zod-validator": "catalog:",
+    "hono": "catalog:",
+    "postgres": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@homedash/sync-engine": "workspace:^",
+    "@simplewebauthn/server": "catalog:",
+    "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:",
-    "@types/node": "catalog:"
+    "vitest": "catalog:"
   }
 }

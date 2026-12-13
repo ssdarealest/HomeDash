@@ -9,6 +9,8 @@
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg?logo=docker)](https://www.docker.com/)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPLv3-green.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
+The vision and phase list below include planned and historical scope. Backend finance accounts, transactions, utility bills, grocery commands, chore rewards, vitals create/list/trends and allergy create/list now persist through authenticated PostgreSQL transactions. Vitals preserve patient scope for caregiver reads and explicitly granted recording; allergies permit scoped caregiver reads only. Both commit CDC in the same transaction. Meal warnings read current persisted allergies, while meal storage, medications, dose logs and caregiver shifts still use in-memory state. Native/offline synchronization, chore recurrence generation and production Android ingestion remain unfinished. Current behavior and remaining release gates are recorded in the [rework plan](REWORK_PLAN.md), [finance ledger contract](docs/superpowers/plans/2026-12-11-finance-ledger-persistence.md), [vitals contract](docs/superpowers/plans/2026-12-11-vitals-persistence.md) and [allergy contract](docs/superpowers/plans/2026-12-11-allergy-persistence.md).
+
 ---
 
 ## Vision & Philosophy
@@ -23,7 +25,7 @@ Modern household management is fragmented across chaotic chat threads, generic n
    - **Teens**: Budgeting, chore tracking, academic checklists.
    - **Adults & Admins**: Full operational dashboard, finances, vault administration.
    - **Seniors**: High-contrast, large-touch interfaces with simplified workflows.
-   - **Caregivers & Guests**: Time-bound, HMAC-signed magic links strictly quarantined from sensitive financial and vault modules.
+   - **Caregivers & Guests**: Time-bound, one-use persisted invitations with patient/action-scoped sessions strictly quarantined from sensitive financial and vault modules.
 5. **Frictionless Self-Hosting**: 1-click Docker Compose deployment with automated PostgreSQL migrations, Row-Level Security (RLS), Change Data Capture (CDC), MinIO S3 object storage, Valkey caching, and Caddy reverse proxy with automatic TLS.
 
 ---
@@ -99,8 +101,8 @@ HomeDash/
 | **Zero-Knowledge Vault** | Client-side AES-256-GCM envelope encryption with unique data encryption keys (DEK). |
 | **Key Derivation** | Argon2id KDF with high memory cost parameters. |
 | **Session Security** | Pure Web Crypto JWT tokens signed with SHA-256 / Ed25519; WebAuthn Passkeys. |
-| **Caregiver Access** | Time-bound HMAC-SHA256 magic links with constant-time byte verification and single-use revocation cache. |
-| **Module Isolation** | Global middleware (`blockCaregiverFromSensitiveModules`) strictly prohibiting guests from finance and vault endpoints. |
+| **Caregiver Access** | Hashed opaque invitations consumed once in PostgreSQL; persisted sessions recheck patient, inviter, membership, action grants and expiry. Vitals RLS enforces the signed patient and read/recording actions; allergy RLS permits only live rows for the signed active patient with `read`. |
+| **Module Isolation** | Default-deny caregiver route capabilities and scoped health authorization; guests cannot access finance, vault or household sync/SSE. |
 
 ---
 
@@ -108,8 +110,8 @@ HomeDash/
 
 ### Prerequisites
 
-- **Node.js** >= 20.0.0 (or **Bun** >= 1.1.0)
-- **pnpm** >= 10.0.0 (`npm i -g pnpm`)
+- **Node.js** 24.22.2 and **pnpm** 11.5.2 for workspace checks
+- **Bun** for the server and provisioning commands
 - **Docker** & **Docker Compose**
 
 ### 1. Clone & Install Dependencies
@@ -123,13 +125,17 @@ pnpm install
 
 ### 2. Environment Configuration
 
-Copy the example environment configuration:
+Copy the example configuration for Compose interpolation.
 
 ```bash
 cp .env.example .env
 ```
 
-Adjust secrets in `.env` as needed (e.g., `JWT_SECRET`, `POSTGRES_PASSWORD`, `S3_SECRET_KEY`).
+Set independent secrets in `.env` and keep it for Compose. For local server processes, create `.env.migration` and `.env.runtime` separately.
+
+Put only `MIGRATION_DATABASE_URL`, `AUTH_DATABASE_PASSWORD` and `RUNTIME_DATABASE_PASSWORD` in `.env.migration`. Choose distinct application passwords of at least 32 characters. The development Compose database uses `postgres://homedash:homedash_secret_password@localhost:5432/homedash` for the migration owner.
+
+Put `AUTH_DATABASE_URL`, `DATABASE_URL` and the remaining server settings from `.env.example` in `.env.runtime`. Exclude `MIGRATION_DATABASE_URL`, `POSTGRES_PASSWORD` and both provisioning password variables. Use the fixed login names `homedash_app_auth` and `homedash_app_runtime`, match their chosen passwords and percent-encode passwords in URLs. Set database hosts, `VALKEY_URL` and `MINIO_ENDPOINT` to `localhost` for local infrastructure. Set `NODE_ENV=development` and use the development MinIO credentials from `deploy/docker-compose.dev.yml`.
 
 ### 3. Spin Up Infrastructure with Docker
 
@@ -139,24 +145,18 @@ For local development dependencies (PostgreSQL 17, Valkey 8, MinIO S3):
 docker compose -f deploy/docker-compose.dev.yml up -d
 ```
 
-### 4. Run Database Migrations & Seed Data
+### 4. Run Database Migrations and Provision Logins
 
 ```bash
-# Run PostgreSQL schema migrations, RLS policies, and CDC triggers
-pnpm -F @homedash/server-schema db:migrate
-
-# Seed development household and role test fixtures
-pnpm -F @homedash/server-schema db:seed
+bun --no-env-file --env-file=.env.migration packages/server-schema/src/provision.ts
 ```
+
+Provisioning installs migrations and creates or rotates the two restricted application logins. The migration owner is the third database login. Existing unsafe roles cause provisioning to fail. Server startup validates both application connections and rejects unsafe privileges. Keep migration credentials out of the parent shell used to start the server.
 
 ### 5. Start Development Server
 
 ```bash
-# Start backend server in watch mode
-pnpm -F @homedash/server dev
-
-# Or run full monorepo development pipeline
-pnpm dev
+bun --no-env-file --env-file=.env.runtime --watch apps/server/src/index.ts
 ```
 
 The API server runs on `http://localhost:3000`.

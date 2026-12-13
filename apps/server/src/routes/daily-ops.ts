@@ -12,12 +12,22 @@ import {
   authMiddleware,
   requireRole,
   DailyOpsService,
+  AccessDeniedError,
+  FinanceService,
+  MoneyCommandError,
+  PostgresDailyMoneyRepository,
+  PostgresFinanceLedgerRepository,
+  PostgresAllergyRepository,
+  getRlsTransaction,
+  rlsContextMiddleware,
 } from '@homedash/server-runtime';
+import postgres from 'postgres';
 import { z } from 'zod';
 
 export interface DailyOpsRouterOptions {
   dailyOpsService: DailyOpsService;
   jwtSecret: string;
+  runtimeDatabase?: postgres.Sql;
 }
 
 const ChoreCreateInputSchema = z.object({
@@ -32,6 +42,20 @@ const ChoreCreateInputSchema = z.object({
 export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
   const router = new Hono();
   const { dailyOpsService, jwtSecret } = opts;
+  const requestMoneyService = (context: Parameters<typeof getRlsTransaction>[0]) => {
+    if (!opts.runtimeDatabase) return dailyOpsService;
+    const transaction = getRlsTransaction(context);
+    const finance = new FinanceService({ ledgerRepository: new PostgresFinanceLedgerRepository(transaction) });
+    return new DailyOpsService({ moneyRepository: new PostgresDailyMoneyRepository(transaction, finance) });
+  };
+
+  router.onError((error, c) => {
+    if (error instanceof AccessDeniedError) {
+      return c.json({ error: 'Forbidden: household mismatch' }, 403);
+    }
+    if (error instanceof MoneyCommandError) return c.json({ error: error.message }, error.status);
+    throw error;
+  });
 
   router.use('*', authMiddleware(jwtSecret));
 
@@ -45,11 +69,13 @@ export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
     await next();
   });
 
+  if (opts.runtimeDatabase) router.use('*', rlsContextMiddleware(() => opts.runtimeDatabase!));
+
   // --- Grocery ---
   router.get('/grocery', async (c) => {
     const session = c.get('session' as any);
     const householdId = session.householdId;
-    const items = await dailyOpsService.getGroceryItems(householdId);
+    const items = await requestMoneyService(c).getGroceryItems(householdId);
     return c.json(items);
   });
 
@@ -64,7 +90,7 @@ export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
       if (data.householdId !== session.householdId) {
         return c.json({ error: 'Forbidden: household mismatch' }, 403);
       }
-      const item = await dailyOpsService.createGroceryItem(data);
+      const item = await requestMoneyService(c).createGroceryItem(data);
       return c.json(item, 201);
     }
   );
@@ -78,11 +104,13 @@ export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
       const id = c.req.param('id');
       const session = c.get('session' as any);
       const { isChecked, checkedByMemberId } = c.req.valid('json');
-      const item = await dailyOpsService.checkGroceryItem(id, isChecked, checkedByMemberId || session.userId);
-      if (!item) return c.json({ error: 'Item not found' }, 404);
-      if (item.householdId !== session.householdId) {
-        return c.json({ error: 'Forbidden: household mismatch' }, 403);
+      if (session.memberId && checkedByMemberId && checkedByMemberId !== session.memberId) {
+        return c.json({ error: 'A grocery check can only be attributed to the current member' }, 403);
       }
+      const item = await requestMoneyService(c).checkGroceryItem(
+        id, isChecked, session.memberId ?? checkedByMemberId ?? session.userId, session.householdId
+      );
+      if (!item) return c.json({ error: 'Item not found' }, 404);
       return c.json(item);
     }
   );
@@ -99,7 +127,7 @@ export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
       if (data.householdId !== session.householdId) {
         return c.json({ error: 'Forbidden: household mismatch' }, 403);
       }
-      const result = await dailyOpsService.checkoutGroceryList(data);
+      const result = await requestMoneyService(c).checkoutGroceryList(data);
       return c.json(result);
     }
   );
@@ -123,7 +151,10 @@ export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
       if (data.householdId !== session.householdId) {
         return c.json({ error: 'Forbidden: household mismatch' }, 403);
       }
-      const result = await dailyOpsService.createMealPlan(data);
+      const allergies = opts.runtimeDatabase
+        ? await new PostgresAllergyRepository(getRlsTransaction(c)).getAllergies(session.householdId)
+        : undefined;
+      const result = await dailyOpsService.createMealPlan(data, allergies);
       return c.json(result, 201);
     }
   );
@@ -132,7 +163,7 @@ export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
   router.get('/chores', async (c) => {
     const session = c.get('session' as any);
     const householdId = session.householdId;
-    const chores = await dailyOpsService.getChores(householdId);
+    const chores = await requestMoneyService(c).getChores(householdId);
     return c.json(chores);
   });
 
@@ -147,7 +178,7 @@ export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
       if (data.householdId !== session.householdId) {
         return c.json({ error: 'Forbidden: household mismatch' }, 403);
       }
-      const chore = await dailyOpsService.createChore(data);
+      const chore = await requestMoneyService(c).createChore(data);
       return c.json(chore, 201);
     }
   );
@@ -161,11 +192,8 @@ export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
       const id = c.req.param('id');
       const session = c.get('session' as any);
       const { isCompleted } = c.req.valid('json');
-      const chore = await dailyOpsService.toggleChore(id, isCompleted);
+      const chore = await requestMoneyService(c).toggleChore(id, isCompleted, session.householdId);
       if (!chore) return c.json({ error: 'Chore not found' }, 404);
-      if (chore.householdId !== session.householdId) {
-        return c.json({ error: 'Forbidden: household mismatch' }, 403);
-      }
       return c.json(chore);
     }
   );
@@ -180,11 +208,8 @@ export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
       const id = c.req.param('id');
       const session = c.get('session' as any);
       const { verified } = c.req.valid('json');
-      const res = await dailyOpsService.verifyChore(id, verified);
+      const res = await requestMoneyService(c).verifyChore(id, verified, session.householdId);
       if (!res) return c.json({ error: 'Chore not found' }, 404);
-      if (res.chore.householdId !== session.householdId) {
-        return c.json({ error: 'Forbidden: household mismatch' }, 403);
-      }
       return c.json(res);
     }
   );
@@ -193,7 +218,7 @@ export function createDailyOpsRouter(opts: DailyOpsRouterOptions) {
     const memberId = c.req.param('memberId');
     const session = c.get('session' as any);
     const householdId = session.householdId;
-    const totalPoints = await dailyOpsService.getMemberPoints(householdId, memberId);
+    const totalPoints = await requestMoneyService(c).getMemberPoints(householdId, memberId);
     return c.json({ memberId, totalPoints });
   });
 

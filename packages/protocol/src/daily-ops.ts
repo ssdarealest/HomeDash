@@ -28,8 +28,10 @@ export type GroceryItemCheck = z.infer<typeof GroceryItemCheckSchema>;
 export const GroceryCheckoutSchema = z.object({
   householdId: z.string().uuid(),
   accountId: z.string().uuid(),
-  category: z.string().min(1).default('Groceries'),
-  totalAmountCents: z.number().int().positive(),
+  category: z.string().min(1).max(60).default('Groceries'),
+  totalAmountCents: z.number().int().safe().positive(),
+  idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),
+  itemIds: z.array(z.string().uuid()).min(1).max(500).optional(),
   notes: z.string().optional(),
 });
 export type GroceryCheckout = z.infer<typeof GroceryCheckoutSchema>;

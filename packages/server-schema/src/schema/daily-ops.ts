@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, text, boolean, integer, bigint, date, timestamp, pgEnum } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, text, boolean, integer, bigint, date, timestamp, pgEnum, foreignKey } from 'drizzle-orm/pg-core';
 import { households, householdMembers } from './households';
 
 export const aisleCategoryEnum = pgEnum('aisle_category', [
@@ -23,7 +23,7 @@ export const groceryItems = pgTable('grocery_items', {
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}, table => [foreignKey({ name: 'grocery_checked_member_scope', columns: [table.checkedByMemberId, table.householdId], foreignColumns: [householdMembers.id, householdMembers.householdId] })]);
 
 export const mealPlans = pgTable('meal_plans', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -47,7 +47,8 @@ export const chores = pgTable('chores', {
   allowanceCents: bigint('allowance_cents', { mode: 'number' }).default(0).notNull(),
   isCompleted: boolean('is_completed').default(false).notNull(),
   verifiedByAdmin: boolean('verified_by_admin').default(false).notNull(),
+  rewardedAt: timestamp('rewarded_at', { withTimezone: true }),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}, table => [foreignKey({ name: 'chore_assigned_member_scope', columns: [table.assignedMemberId, table.householdId], foreignColumns: [householdMembers.id, householdMembers.householdId] })]);

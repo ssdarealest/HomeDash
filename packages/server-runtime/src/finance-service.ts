@@ -3,6 +3,16 @@ import {
   FinanceTransactionCreate,
   UtilityBillCreate,
 } from '@homedash/protocol';
+import {
+  InMemoryUtilityBillRepository,
+  type UtilityBillRepository,
+} from './repositories/utility-bill-repository';
+import {
+  InMemoryFinanceLedgerRepository,
+  safeMoneyNumber,
+  validateFinanceTransaction,
+  type FinanceLedgerRepository,
+} from './repositories/finance-ledger-repository';
 
 export interface FinanceAccountRecord {
   id: string;
@@ -20,12 +30,14 @@ export interface FinanceTransactionRecord {
   id: string;
   householdId: string;
   accountId: string;
+  targetAccountId?: string;
   amountCents: number;
   transactionType: 'income' | 'expense' | 'transfer';
   category: string;
   description?: string;
   source: string;
   transactionDate: string;
+  idempotencyKey?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -46,16 +58,19 @@ export interface UtilityBillRecord {
 
 export interface FinanceServiceOptions {
   getHouseholdCompanionSecret?: (householdId: string) => Promise<string | null>;
+  utilityBillRepository?: UtilityBillRepository;
+  ledgerRepository?: FinanceLedgerRepository;
 }
 
 export class FinanceService {
-  private accounts = new Map<string, FinanceAccountRecord>();
-  private transactions = new Map<string, FinanceTransactionRecord>();
-  private bills = new Map<string, UtilityBillRecord>();
+  private ledgerRepository: FinanceLedgerRepository;
+  private utilityBillRepository: UtilityBillRepository;
   private options: FinanceServiceOptions;
 
   constructor(opts?: FinanceServiceOptions) {
     this.options = opts || {};
+    this.utilityBillRepository = opts?.utilityBillRepository ?? new InMemoryUtilityBillRepository();
+    this.ledgerRepository = opts?.ledgerRepository ?? new InMemoryFinanceLedgerRepository();
   }
 
   async getCompanionSecret(householdId: string): Promise<string | null> {
@@ -67,31 +82,15 @@ export class FinanceService {
 
   // --- Accounts ---
   async getAccounts(householdId: string): Promise<FinanceAccountRecord[]> {
-    return Array.from(this.accounts.values()).filter(
-      (a) => a.householdId === householdId
-    );
+    return this.ledgerRepository.getAccounts(householdId);
   }
 
   async getAccount(id: string): Promise<FinanceAccountRecord | null> {
-    return this.accounts.get(id) || null;
+    return this.ledgerRepository.getAccount(id);
   }
 
   async createAccount(input: FinanceAccountCreate): Promise<FinanceAccountRecord> {
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
-    const record: FinanceAccountRecord = {
-      id,
-      householdId: input.householdId,
-      name: input.name,
-      accountType: input.accountType || 'shared_checking',
-      balanceCents: 0,
-      currency: input.currency || 'USD',
-      ownerMemberId: input.ownerMemberId,
-      createdAt: now,
-      updatedAt: now,
-    };
-    this.accounts.set(id, record);
-    return record;
+    return this.ledgerRepository.createAccount(input);
   }
 
   // --- Transactions ---
@@ -99,47 +98,14 @@ export class FinanceService {
     householdId: string,
     accountId?: string
   ): Promise<FinanceTransactionRecord[]> {
-    return Array.from(this.transactions.values()).filter(
-      (t) => t.householdId === householdId && (!accountId || t.accountId === accountId)
-    );
+    return this.ledgerRepository.getTransactions(householdId, accountId);
   }
 
   async createTransaction(
     input: FinanceTransactionCreate
   ): Promise<FinanceTransactionRecord> {
-    const account = this.accounts.get(input.accountId);
-    if (!account) {
-      throw new Error(`Account not found: ${input.accountId}`);
-    }
-
-    if (account.householdId !== input.householdId) {
-      throw new Error(`Account ${input.accountId} does not belong to household ${input.householdId}`);
-    }
-
-    if (input.transactionType === 'expense') {
-      account.balanceCents -= input.amountCents;
-    } else if (input.transactionType === 'income') {
-      account.balanceCents += input.amountCents;
-    }
-    account.updatedAt = new Date().toISOString();
-
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
-    const record: FinanceTransactionRecord = {
-      id,
-      householdId: input.householdId,
-      accountId: input.accountId,
-      amountCents: input.amountCents,
-      transactionType: input.transactionType,
-      category: input.category,
-      description: input.description,
-      source: input.source || 'manual',
-      transactionDate: input.transactionDate || now.split('T')[0],
-      createdAt: now,
-      updatedAt: now,
-    };
-    this.transactions.set(id, record);
-    return record;
+    validateFinanceTransaction(input);
+    return this.ledgerRepository.createTransaction(input);
   }
 
   // --- Sinking Funds ---
@@ -147,10 +113,10 @@ export class FinanceService {
     totalSavedCents: number;
     funds: FinanceAccountRecord[];
   }> {
-    const funds = Array.from(this.accounts.values()).filter(
+    const funds = (await this.getAccounts(householdId)).filter(
       (a) => a.householdId === householdId && a.accountType === 'sinking_fund'
     );
-    const totalSavedCents = funds.reduce((acc, f) => acc + f.balanceCents, 0);
+    const totalSavedCents = safeMoneyNumber(funds.reduce((acc, fund) => acc + BigInt(fund.balanceCents), 0n));
     return {
       totalSavedCents,
       funds,
@@ -162,9 +128,7 @@ export class FinanceService {
     householdId: string,
     billType?: string
   ): Promise<UtilityBillRecord[]> {
-    return Array.from(this.bills.values()).filter(
-      (b) => b.householdId === householdId && (!billType || b.billType === billType)
-    );
+    return this.utilityBillRepository.getBills(householdId, billType);
   }
 
   async createUtilityBill(input: UtilityBillCreate): Promise<{
@@ -174,7 +138,7 @@ export class FinanceService {
     historicalAverageCents?: number;
   }> {
     // Calculate historical average for bills of same billType and provider
-    const existing = Array.from(this.bills.values()).filter(
+    const existing = (await this.utilityBillRepository.getBills(input.householdId, input.billType)).filter(
       (b) =>
         b.householdId === input.householdId &&
         b.billType === input.billType &&
@@ -196,22 +160,7 @@ export class FinanceService {
       }
     }
 
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
-    const bill: UtilityBillRecord = {
-      id,
-      householdId: input.householdId,
-      providerName: input.providerName,
-      billType: input.billType,
-      amountCents: input.amountCents,
-      dueDate: input.dueDate,
-      billingPeriodStart: input.billingPeriodStart,
-      billingPeriodEnd: input.billingPeriodEnd,
-      status: 'detected',
-      createdAt: now,
-      updatedAt: now,
-    };
-    this.bills.set(id, bill);
+    const bill = await this.utilityBillRepository.createBill(input);
 
     return {
       bill,

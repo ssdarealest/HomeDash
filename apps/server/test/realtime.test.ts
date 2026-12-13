@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createApp } from '../src/app';
 import {
   signSessionToken,
@@ -34,10 +34,9 @@ describe('Server Realtime SSE Channel', () => {
     expect(res.status).toBe(401);
   });
 
-  it('should accept authenticated SSE connections with valid token query parameter', async () => {
+  it('rejects a valid bearer token passed in a query parameter', async () => {
     const res = await app.request(`/api/v1/realtime/stream?token=${adminToken}`);
-    expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    expect(res.status).toBe(401);
   });
 
   it('should accept authenticated SSE connections with Bearer Authorization header', async () => {
@@ -48,5 +47,46 @@ describe('Server Realtime SSE Channel', () => {
     });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/event-stream');
+    await res.body?.cancel();
   });
+});
+
+
+describe('Active SSE session authorization', () => {
+  const jwtSecret = 'active-sse-session-test-secret';
+  const householdId = 'household-1';
+  const claims = { userId: 'user-1', householdId, role: 'admin' as const };
+
+  it('closes an open stream before delivering another event after logout', async () => {
+    const pubsub = new SyncPubSub();
+    const app = createApp({ jwtSecret, pubsub });
+    const token = await signSessionToken(claims, jwtSecret);
+    const headers = { Authorization: `Bearer ${token}` };
+    const response = await app.request('/api/v1/realtime/stream', { headers });
+    const reader = response.body!.getReader();
+    try {
+      expect((await reader.read()).done).toBe(false);
+      expect((await app.request('/api/v1/auth/logout', { method: 'POST', headers })).status).toBe(204);
+      await pubsub.publishInvalidation(householdId, 1);
+      expect((await reader.read()).done).toBe(true);
+    } finally { await reader.cancel(); }
+  });
+
+  it('closes at session expiry even when the stream is idle', async () => {
+    vi.useFakeTimers();
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    try {
+      const app = createApp({ jwtSecret });
+      const token = await signSessionToken(claims, jwtSecret, 1);
+      const response = await app.request('/api/v1/realtime/stream', { headers: { Authorization: `Bearer ${token}` } });
+      reader = response.body!.getReader();
+      await reader.read();
+      const next = reader.read();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect((await next).done).toBe(true);
+    } finally {
+      await reader?.cancel();
+      vi.useRealTimers();
+    }
+  }, 1000);
 });

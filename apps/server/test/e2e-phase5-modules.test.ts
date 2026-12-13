@@ -87,16 +87,16 @@ describe('Phase 5 Comprehensive End-to-End Functional Modules Integration', () =
     adminToken = await signSessionJwt({ userId: adminMemberId, householdId, role: 'admin' }, jwtSecret);
     seniorToken = await signSessionJwt({ userId: seniorMemberId, householdId, role: 'senior' }, jwtSecret);
     childToken = await signSessionJwt({ userId: childMemberId, householdId, role: 'teen_child' }, jwtSecret);
-    caregiverToken = await signSessionJwt({ userId: caregiverMemberId, householdId, role: 'caregiver_guest' }, jwtSecret);
+    caregiverToken = await signSessionJwt({ userId: caregiverMemberId, householdId, role: 'caregiver_guest', patientMemberId: seniorMemberId, caregiverActions: ['read'] }, jwtSecret);
   });
 
-  it('verifies strict caregiver quarantine: allows care/grocery, blocks finance/vault', async () => {
-    // Caregiver can list grocery items
+  it('allows scoped care and denies unscoped grocery, finance and vault access', async () => {
+    // Grocery data is household-wide and has no caregiver patient capability.
     const groceryRes = await app.request(`/api/v1/daily-ops/grocery?householdId=${householdId}`, {
       method: 'GET',
       headers: { Authorization: `Bearer ${caregiverToken}` },
     });
-    expect(groceryRes.status).toBe(200);
+    expect(groceryRes.status).toBe(403);
 
     // Caregiver can list medications
     const medRes = await app.request(`/api/v1/health/medications?householdId=${householdId}`, {
